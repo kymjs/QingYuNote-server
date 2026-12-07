@@ -112,6 +112,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/users/create", s.adminAuth(s.handleAdminCreateUser))
 	mux.HandleFunc("POST /api/v1/admin/users/phone", s.adminAuth(s.handleAdminSetUserPhone))
 	mux.HandleFunc("POST /api/v1/admin/users/password/reset", s.adminAuth(s.handleAdminResetUserPassword))
+	mux.HandleFunc("POST /api/v1/admin/users/change-id", s.adminAuth(s.handleAdminChangeUserID))
 	mux.HandleFunc("DELETE /api/v1/admin/users", s.adminAuth(s.handleAdminDeleteUser))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

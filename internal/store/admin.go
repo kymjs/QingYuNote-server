@@ -11,8 +11,14 @@ import (
 	"github.com/kymjs/noteapi/internal/config"
 )
 
-// ErrUserIDExists 指定用户 ID 已存在，无法创建。
+// ErrUserIDExists 指定用户 ID 已存在，无法创建或改号。
 var ErrUserIDExists = errors.New("user_id_exists")
+
+// ErrUserNotFound 指定用户 ID 不存在。
+var ErrUserNotFound = errors.New("user_not_found")
+
+// ErrSameUserID 新旧用户 ID 相同，无法修改。
+var ErrSameUserID = errors.New("same_user_id")
 
 // AdminUserRow 管理后台用户列表行。
 type AdminUserRow struct {
@@ -312,6 +318,124 @@ INSERT INTO users (
 		return err
 	}
 	return tx.Commit()
+}
+
+// ChangeUserID 将用户主键从 oldID 改为未占用的 newID，并同步全部引用表与 folder_key。
+func (s *Store) ChangeUserID(ctx context.Context, oldID, newID int64) error {
+	if oldID <= 0 || newID <= 0 {
+		return errors.New("invalid_user_id")
+	}
+	if oldID == newID {
+		return ErrSameUserID
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var one int
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ? LIMIT 1`, oldID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ? LIMIT 1`, newID).Scan(&one)
+	if err == nil {
+		return ErrUserIDExists
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	if _, err = tx.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 0`); err != nil {
+		return err
+	}
+	fkDisabled := true
+	defer func() {
+		if fkDisabled {
+			_, _ = tx.ExecContext(context.Background(), `SET FOREIGN_KEY_CHECKS = 1`)
+		}
+	}()
+
+	folderKey := fmt.Sprintf("u%d", newID)
+	now := time.Now().UTC()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET id = ?, folder_key = ?, updated_at = ? WHERE id = ?`, newID, folderKey, now, oldID)
+	if err != nil {
+		return err
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return ErrUserNotFound
+	}
+
+	updates := []string{
+		`UPDATE subscriptions SET user_id = ? WHERE user_id = ?`,
+		`UPDATE orders SET user_id = ? WHERE user_id = ?`,
+		`UPDATE user_identities SET user_id = ? WHERE user_id = ?`,
+		`UPDATE redemption_codes SET redeemed_by_user_id = ? WHERE redeemed_by_user_id = ?`,
+		`UPDATE membership_recharge_records SET user_id = ? WHERE user_id = ?`,
+		`UPDATE referral_claims SET inviter_user_id = ? WHERE inviter_user_id = ?`,
+		`UPDATE referral_claims SET used_by_user_id = ? WHERE used_by_user_id = ?`,
+		`UPDATE user_referrals SET inviter_user_id = ? WHERE inviter_user_id = ?`,
+		`UPDATE user_referrals SET invitee_user_id = ? WHERE invitee_user_id = ?`,
+		`UPDATE referral_recharge_rewards SET inviter_user_id = ? WHERE inviter_user_id = ?`,
+		`UPDATE referral_recharge_rewards SET invitee_user_id = ? WHERE invitee_user_id = ?`,
+		`UPDATE invite_popup_events SET user_id = ? WHERE user_id = ?`,
+		`UPDATE membership_grant_records SET user_id = ? WHERE user_id = ?`,
+		`UPDATE membership_grant_records SET related_user_id = ? WHERE related_user_id = ?`,
+		`UPDATE vip_page_views SET user_id = ? WHERE user_id = ?`,
+		`UPDATE app_store_review_campaign SET user_id = ? WHERE user_id = ?`,
+		`UPDATE feedback_replies SET user_id = ? WHERE user_id = ?`,
+		`UPDATE user_device_sessions SET user_id = ? WHERE user_id = ?`,
+	}
+	for _, q := range updates {
+		if _, err = tx.ExecContext(ctx, q, newID, oldID); err != nil {
+			return err
+		}
+	}
+
+	oldNotesDirA := fmt.Sprintf("/%d/", oldID)
+	oldNotesDirB := fmt.Sprintf("/%d", oldID)
+	newNotesDir := fmt.Sprintf("/%d/", newID)
+	if _, err = tx.ExecContext(ctx, `
+UPDATE user_sync_settings
+SET user_id = ?,
+    notes_dir = CASE
+      WHEN notes_dir = ? OR notes_dir = ? THEN ?
+      ELSE notes_dir
+    END
+WHERE user_id = ?`, newID, oldNotesDirA, oldNotesDirB, newNotesDir, oldID); err != nil {
+		return err
+	}
+
+	if _, err = tx.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 1`); err != nil {
+		return err
+	}
+	fkDisabled = false
+
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+
+	// ALTER TABLE 会隐式提交，放在事务外；仅在 newID 可能顶到自增计数时抬高。
+	var autoInc sql.NullInt64
+	err = s.DB.QueryRowContext(ctx, `
+SELECT AUTO_INCREMENT
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'`).Scan(&autoInc)
+	if err != nil {
+		return err
+	}
+	if !autoInc.Valid || autoInc.Int64 <= newID {
+		if _, err = s.DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE users AUTO_INCREMENT = %d", newID+1)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) SetUserPhone(ctx context.Context, userID int64, phone string) error {

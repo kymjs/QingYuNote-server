@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kymjs/noteapi/internal/auth"
+	"github.com/kymjs/noteapi/internal/qingyuwebdav"
 	"github.com/kymjs/noteapi/internal/redemption"
 	"github.com/kymjs/noteapi/internal/store"
 	"github.com/kymjs/noteapi/internal/subscription"
@@ -574,5 +575,62 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAdminChangeUserID(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID    int64 `json:"user_id"`
+		NewUserID int64 `json:"new_user_id"`
+	}
+	if err := readJSON(r, &req); err != nil || req.UserID <= 0 || req.NewUserID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+		return
+	}
+	if req.UserID == req.NewUserID {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "same_user_id"})
+		return
+	}
+
+	ctx := r.Context()
+	oldDir := store.QingyuNotesDirForAuthenticatedUser(req.UserID)
+	newDir := store.QingyuNotesDirForAuthenticatedUser(req.NewUserID)
+	moved := false
+	if s.Cfg.QingyuWebDAVConfigured() {
+		err := qingyuwebdav.MoveNotesDir(ctx, s.Cfg.QingyuWebDAVBaseURL, s.Cfg.QingyuWebDAVUsername, s.Cfg.QingyuWebDAVPassword, oldDir, newDir)
+		if err != nil {
+			log.Printf("admin change-id webdav move failed old=%d new=%d: %v", req.UserID, req.NewUserID, err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "qingyu_folder_move_failed"})
+			return
+		}
+		moved = true
+	}
+
+	err := s.Store.ChangeUserID(ctx, req.UserID, req.NewUserID)
+	if err != nil {
+		if moved {
+			if rbErr := qingyuwebdav.MoveNotesDir(ctx, s.Cfg.QingyuWebDAVBaseURL, s.Cfg.QingyuWebDAVUsername, s.Cfg.QingyuWebDAVPassword, newDir, oldDir); rbErr != nil {
+				log.Printf("admin change-id webdav rollback failed old=%d new=%d: %v", req.UserID, req.NewUserID, rbErr)
+			}
+		}
+		switch {
+		case errors.Is(err, store.ErrSameUserID):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "same_user_id"})
+		case errors.Is(err, store.ErrUserNotFound):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "user_not_found"})
+		case errors.Is(err, store.ErrUserIDExists):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "user_id_exists"})
+		default:
+			if err.Error() == "invalid_user_id" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		}
+		return
+	}
+
+	s.qingyuGuard.invalidate(req.UserID)
+	s.qingyuGuard.invalidate(req.NewUserID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
