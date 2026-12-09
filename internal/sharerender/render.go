@@ -36,7 +36,15 @@ type CardInput struct {
 // RenderQingyuLightPNG 渲染轻羽浅色主题分享长图（依赖本机 Chrome/Chromium）。
 func RenderQingyuLightPNG(ctx context.Context, in CardInput) ([]byte, error) {
 	htmlDoc := BuildCardHTML(in)
-	dir, err := os.MkdirTemp("", "qingyu-share-*")
+	base := strings.TrimSpace(os.Getenv("SHARE_RENDER_TMPDIR"))
+	if base == "" {
+		base = "/var/cache/noteapi/share-render"
+	}
+	if err := os.MkdirAll(base, 0750); err != nil {
+		// 回退系统临时目录
+		base = os.TempDir()
+	}
+	dir, err := os.MkdirTemp(base, "qingyu-share-*")
 	if err != nil {
 		return nil, err
 	}
@@ -55,51 +63,93 @@ func RenderQingyuLightPNG(ctx context.Context, in CardInput) ([]byte, error) {
 	if chrome == "" {
 		return nil, fmt.Errorf("chrome_not_found")
 	}
+	if strings.Contains(chrome, "/snap/") {
+		return nil, fmt.Errorf("snap_chromium_unsupported: install google-chrome-stable or deb chromium, set SHARE_CHROME_PATH")
+	}
 
 	height := estimateHeight(in.ContentMD)
-	fileURL := "file:///" + strings.ReplaceAll(filepath.ToSlash(htmlPath), " ", "%20")
-	// 独立 user-data-dir，避免 systemd NoNewPrivileges / 无主目录时
-	// 「cannot change profile for the next exec call: Operation not permitted」。
-	profileDir := filepath.Join(dir, "chrome-profile")
-	if err := os.MkdirAll(profileDir, 0700); err != nil {
-		return nil, err
+	fileURL := "file://" + filepath.ToSlash(htmlPath)
+	if runtime.GOOS == "windows" {
+		fileURL = "file:///" + strings.ReplaceAll(filepath.ToSlash(htmlPath), " ", "%20")
 	}
-	args := []string{
-		"--headless=new",
-		"--disable-gpu",
-		"--hide-scrollbars",
-		"--no-sandbox",
-		"--disable-setuid-sandbox",
-		"--disable-dev-shm-usage",
-		"--disable-software-rasterizer",
-		"--user-data-dir=" + profileDir,
-		"--allow-file-access-from-files",
-		fmt.Sprintf("--window-size=%d,%d", cardWidthPx, height),
-		"--screenshot=" + outPath,
-		fileURL,
-	}
-	cmd := exec.CommandContext(ctx, chrome, args...)
-	cmd.Env = append(os.Environ(),
-		"HOME="+dir,
-		"XDG_CONFIG_HOME="+filepath.Join(dir, "xdg-config"),
-		"XDG_CACHE_HOME="+filepath.Join(dir, "xdg-cache"),
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := string(out)
-		if len(msg) > 400 {
-			msg = msg[:400]
+
+	// 先试经典 headless（截图落盘更稳），再试 headless=new。
+	headlessFlags := []string{"--headless", "--headless=new"}
+	var lastErr error
+	for _, headless := range headlessFlags {
+		if err := os.Remove(outPath); err != nil && !os.IsNotExist(err) {
+			return nil, err
 		}
-		return nil, fmt.Errorf("chrome_screenshot: %w: %s", err, msg)
+		profileDir := filepath.Join(dir, "chrome-profile-"+strings.ReplaceAll(headless, "=", ""))
+		_ = os.RemoveAll(profileDir)
+		if err := os.MkdirAll(profileDir, 0700); err != nil {
+			return nil, err
+		}
+		args := []string{
+			headless,
+			"--disable-gpu",
+			"--hide-scrollbars",
+			"--no-sandbox",
+			"--disable-setuid-sandbox",
+			"--disable-dev-shm-usage",
+			"--disable-software-rasterizer",
+			"--user-data-dir=" + profileDir,
+			"--allow-file-access-from-files",
+			"--run-all-compositor-stages-before-draw",
+			"--virtual-time-budget=8000",
+			fmt.Sprintf("--window-size=%d,%d", cardWidthPx, height),
+			// 相对路径 + cmd.Dir，避免部分 Chromium 忽略绝对 --screenshot 路径。
+			"--screenshot=card.png",
+			fileURL,
+		}
+		cmd := exec.CommandContext(ctx, chrome, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"HOME="+dir,
+			"XDG_CONFIG_HOME="+filepath.Join(dir, "xdg-config"),
+			"XDG_CACHE_HOME="+filepath.Join(dir, "xdg-cache"),
+		)
+		out, err := cmd.CombinedOutput()
+		msg := truncateRunes(string(out), 600)
+		if err != nil {
+			lastErr = fmt.Errorf("chrome_screenshot(%s): %w: %s", headless, err, msg)
+			continue
+		}
+		png, readErr := os.ReadFile(outPath)
+		if readErr != nil {
+			// 少数版本把截图写到 CWD 文件名 screenshot.png
+			alt := filepath.Join(dir, "screenshot.png")
+			if b, e2 := os.ReadFile(alt); e2 == nil {
+				png = b
+				readErr = nil
+			}
+		}
+		if readErr != nil {
+			entries, _ := os.ReadDir(dir)
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			lastErr = fmt.Errorf("chrome_screenshot(%s): no_png err=%v out=%s dir=%v", headless, readErr, msg, names)
+			continue
+		}
+		if len(png) < 32 {
+			lastErr = fmt.Errorf("chrome_screenshot(%s): empty_screenshot", headless)
+			continue
+		}
+		return png, nil
 	}
-	png, err := os.ReadFile(outPath)
-	if err != nil {
-		return nil, err
+	if lastErr != nil {
+		return nil, lastErr
 	}
-	if len(png) < 32 {
-		return nil, fmt.Errorf("empty_screenshot")
+	return nil, fmt.Errorf("chrome_screenshot_failed")
+}
+
+func truncateRunes(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
 	}
-	return png, nil
+	return s[:n]
 }
 
 func estimateHeight(md string) int {
@@ -137,20 +187,29 @@ func findChrome() string {
 		}
 	default:
 		candidates = []string{
-			"google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
-			"/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+			"/usr/bin/google-chrome-stable",
+			"/usr/bin/google-chrome",
+			"/usr/bin/chromium",
+			"/usr/bin/chromium-browser",
+			"google-chrome-stable",
+			"google-chrome",
+			"chromium",
+			"chromium-browser",
 		}
 	}
 	for _, c := range candidates {
+		var p string
 		if strings.Contains(c, string(os.PathSeparator)) || strings.HasPrefix(c, "/") {
 			if _, err := os.Stat(c); err == nil {
-				return c
+				p = c
 			}
+		} else if found, err := exec.LookPath(c); err == nil {
+			p = found
+		}
+		if p == "" || strings.Contains(p, "/snap/") {
 			continue
 		}
-		if p, err := exec.LookPath(c); err == nil {
-			return p
-		}
+		return p
 	}
 	return ""
 }
@@ -180,7 +239,7 @@ func BuildCardHTML(in CardInput) string {
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 <style>
   html,body{margin:0;padding:0;background:#FAF6EE;}
-  body{width:%dpx;font-family:"PingFang SC","Microsoft YaHei",serif;color:#333;}
+  body{width:%dpx;font-family:"Noto Sans CJK SC","Noto Sans SC","Source Han Sans SC","WenQuanYi Micro Hei","PingFang SC","Microsoft YaHei",sans-serif;color:#333;}
   .card{box-sizing:border-box;padding:28px 24px 20px;background:linear-gradient(135deg,#FAF6EE,#D8E4CC);min-height:100vh;}
   .frame{border:1px solid rgba(170,170,170,0.33);padding:3px;}
   .frame-inner{border:1px solid rgba(170,170,170,0.33);padding:20px 18px 16px;background:rgba(255,255,255,0.35);}

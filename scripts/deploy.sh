@@ -118,18 +118,22 @@ cmd_first_time() {
   log "=== 首次部署 ==="
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates curl >/dev/null || true
-  # 网页分享服务端出图依赖无头 Chrome/Chromium（可用 SHARE_CHROME_PATH 覆盖探测路径）
-  if ! command -v google-chrome >/dev/null 2>&1 \
-    && ! command -v google-chrome-stable >/dev/null 2>&1 \
-    && ! command -v chromium >/dev/null 2>&1 \
-    && ! command -v chromium-browser >/dev/null 2>&1; then
-    log "安装 Chromium（网页分享长图渲染）；若 apt 源无包请手工安装 Chrome 并设置 SHARE_CHROME_PATH"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chromium-browser >/dev/null 2>&1 \
-      || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chromium >/dev/null 2>&1 \
-      || log "未能通过 apt 安装 chromium/chromium-browser，请稍后手工安装并在 ${ENV_FILE} 配置 SHARE_CHROME_PATH"
+  # 网页分享服务端出图：优先 Google Chrome（勿用 snap chromium）；可用 SHARE_CHROME_PATH 覆盖
+  if ! command -v google-chrome-stable >/dev/null 2>&1 && ! command -v google-chrome >/dev/null 2>&1; then
+    log "未检测到 google-chrome-stable；网页分享出图请安装官方 Chrome deb 并设置 SHARE_CHROME_PATH（勿用 snap chromium）"
+  fi
+  # 中文字体：缺省时 Chrome 截图中文会变成方框「乱码」
+  if ! fc-list :lang=zh 2>/dev/null | head -n1 | grep -q .; then
+    log "安装中文字体 fonts-noto-cjk（网页分享长图需要）"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk fonts-noto-cjk-extra >/dev/null 2>&1 \
+      || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-wqy-microhei >/dev/null 2>&1 \
+      || log "未能安装中文字体，请手工: apt-get install -y fonts-noto-cjk"
+    fc-cache -f >/dev/null 2>&1 || true
   fi
 
   mkdir -p "${DEPLOY_ROOT}/bin"
+  mkdir -p /var/cache/noteapi/share-render
+  chmod 750 /var/cache/noteapi/share-render || true
   build_binary
   install_systemd_unit
 
@@ -187,6 +191,13 @@ cmd_update() {
     fi
   fi
   build_binary
+  mkdir -p /var/cache/noteapi/share-render
+  chmod 750 /var/cache/noteapi/share-render || true
+  if ! fc-list :lang=zh 2>/dev/null | head -n1 | grep -q .; then
+    log "update：补充安装中文字体 fonts-noto-cjk"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk >/dev/null 2>&1 || true
+    fc-cache -f >/dev/null 2>&1 || true
+  fi
   # 同步 systemd 单元（例如网页分享出图要求 NoNewPrivileges=false）
   install_systemd_unit
   ensure_log_file_path_from_env_file
