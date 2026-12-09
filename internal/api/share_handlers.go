@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kymjs/noteapi/internal/sharerender"
 	"github.com/kymjs/noteapi/internal/sharewebdav"
 	"github.com/kymjs/noteapi/internal/store"
 )
@@ -40,10 +40,6 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		return
 	}
 	if !s.requireActiveMembership(w, r, uid) {
-		return
-	}
-	if !s.Cfg.ShareWebDAVConfigured() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "share_not_configured"})
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxShareContentBytes+64<<10))
@@ -266,8 +262,7 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 		if _, n, err := s.Store.TryIncrementShareView(ctx, row.ID, hashShareIP(clientIP(r)), time.Now().UTC()); err == nil {
 			vc = n
 		}
-		img := nullStringValue(row.CardImageURL)
-		s.writeShareApprovedHTML(w, row, img, vc)
+		s.writeShareApprovedHTML(w, row, vc)
 		return
 	case store.NoteShareStatusPending:
 		if wantJSON {
@@ -316,34 +311,16 @@ func (s *Server) writeSharePendingHTML(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>审核中</title></head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666;background:#FAF6EE"><h1 style="font-size:20px;color:#333">内容审核中</h1><p>通过后将在此展示笔记分享</p></body></html>`))
 }
 
-func (s *Server) writeShareApprovedHTML(w http.ResponseWriter, row *store.NoteShareRow, img string, viewCount int64) {
+func (s *Server) writeShareApprovedHTML(w http.ResponseWriter, row *store.NoteShareRow, viewCount int64) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	name := html.EscapeString(row.AuthorName)
-	title := html.EscapeString(row.Title)
-	avatar := html.EscapeString(row.AuthorAvatarURL)
-	imgEsc := html.EscapeString(img)
-	avatarTag := ""
-	if row.AuthorAvatarURL != "" {
-		avatarTag = fmt.Sprintf(`<img src="%s" alt="" width="40" height="40" style="border-radius:20px;object-fit:cover"/>`, avatar)
-	}
-	imgTag := ""
-	if img != "" {
-		imgTag = fmt.Sprintf(`<img src="%s" alt="%s" style="max-width:100%%;height:auto;border-radius:8px;display:block;margin:16px auto"/>`, imgEsc, title)
-	}
-	body := fmt.Sprintf(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>%s · 轻羽云笔记</title>
-<style>body{margin:0;font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:#FAF6EE;color:#333}
-.wrap{max-width:760px;margin:0 auto;padding:24px 16px 48px}
-.meta{display:flex;align-items:center;gap:12px;margin-bottom:8px}
-.meta .name{font-size:15px;color:#555}
-.views{font-size:13px;color:#888;margin:4px 0 12px}
-h1{font-size:22px;margin:0 0 8px}</style></head>
-<body><div class="wrap">
-<div class="meta">%s<div class="name">%s</div></div>
-<div class="views">阅读 %d 次</div>
-<h1>%s</h1>
-%s
-</div></body></html>`, title, avatarTag, name, viewCount, title, imgTag)
-	_, _ = w.Write([]byte(body))
+	page := sharerender.BuildPublicSharePageHTML(sharerender.PublicPageInput{
+		Title:           row.Title,
+		ContentMD:       row.ContentMD,
+		AuthorName:      row.AuthorName,
+		AuthorAvatarURL: row.AuthorAvatarURL,
+		ViewCount:       viewCount,
+	})
+	_, _ = w.Write([]byte(page))
 }
 
 func stripMDRough(md string) string {

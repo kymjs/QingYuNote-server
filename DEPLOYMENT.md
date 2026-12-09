@@ -64,8 +64,7 @@
    - **网页分享公开页**：将 `https://note.kymjs.com/share/` 反代到 noteapi：  
      ` /share/{uid}/{noteId}` → `https://noteapi.kymjs.com/api/v1/public/shares/{uid}/{noteId}`（默认 HTML）。示例：
      完整示例见 `scripts/nginx-note-share.conf.example`。
-   - **出图依赖**：安装 **Google Chrome deb**（勿用 snap chromium），设置 `SHARE_CHROME_PATH=/usr/bin/google-chrome-stable`；并安装中文字体 `fonts-noto-cjk`（否则长图中文为方框）。未单独配置 `SHARE_WEBDAV_USERNAME/PASSWORD` 时可复用头像 WebDAV 凭据。  
-   - **systemd**：`scripts/noteapi.service` 须保持 `NoNewPrivileges=false`（Chrome 出图需要）；若日志出现 `cannot change profile for the next exec call: Operation not permitted`，检查该选项是否被改回 `true`。  
+   - **网页分享内容**：公开页由 noteapi 将快照 Markdown 渲染为 HTML（无需 Chrome 截图）。含图附件时仍需 `SHARE_WEBDAV_*`（可复用头像 WebDAV 凭据）与 MiniMax 异步审核。  
 
 
 

@@ -27,8 +27,8 @@ type NoteShareVerdict struct {
 	Reason string `json:"reason"`
 }
 
-// ReviewNoteShare 图文同审（长图 URL + 纯文本）。
-func ReviewNoteShare(ctx context.Context, baseURL, apiKey, model, cardImageURL, plainText string) (NoteShareVerdict, error) {
+// ReviewNoteShare 审核公开分享：正文必审；可选附带图片 URL（正文内嵌图）。
+func ReviewNoteShare(ctx context.Context, baseURL, apiKey, model, plainText string, imageURLs []string) (NoteShareVerdict, error) {
 	var zero NoteShareVerdict
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	key := strings.TrimSpace(apiKey)
@@ -36,27 +36,39 @@ func ReviewNoteShare(ctx context.Context, baseURL, apiKey, model, cardImageURL, 
 	if base == "" || key == "" || model == "" {
 		return zero, fmt.Errorf("minimax_not_configured")
 	}
-	img := strings.TrimSpace(cardImageURL)
-	if img == "" {
-		return zero, fmt.Errorf("empty_image")
-	}
 	text := strings.TrimSpace(plainText)
 	if utf8.RuneCountInString(text) > 6000 {
 		r := []rune(text)
 		text = string(r[:6000])
 	}
-	hint := "请审核这篇即将公开展示的笔记分享（含截图与正文摘要）。"
+	if text == "" && len(imageURLs) == 0 {
+		return zero, fmt.Errorf("empty_content")
+	}
+	hint := "请审核这篇即将公开展示的笔记分享正文"
 	if text != "" {
-		hint += "\n正文摘要：\n" + text
+		hint += "：\n" + text
+	} else {
+		hint += "（仅图片）。"
+	}
+	parts := []contentPart{{Type: "text", Text: hint}}
+	for _, u := range imageURLs {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			continue
+		}
+		if !(strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "data:")) {
+			continue
+		}
+		parts = append(parts, contentPart{Type: "image_url", ImageURL: &imageURL{URL: u}})
+		if len(parts) >= 5 { // 1 text + 最多 4 图
+			break
+		}
 	}
 	body := chatRequest{
 		Model: model,
 		Messages: []chatMessage{
 			{Role: "system", Content: noteShareReviewSystemPrompt},
-			{Role: "user", Content: []contentPart{
-				{Type: "text", Text: hint},
-				{Type: "image_url", ImageURL: &imageURL{URL: img}},
-			}},
+			{Role: "user", Content: parts},
 		},
 	}
 	raw, err := json.Marshal(body)

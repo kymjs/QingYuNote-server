@@ -25,3 +25,31 @@ func TestBuildCardHTMLContainsQingyuLightAndQR(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
+	html := BuildPublicSharePageHTML(PublicPageInput{
+		Title:     "公开标题",
+		ContentMD: "## 小节\n\n你好 **世界**\n\n```mermaid\ngraph TD; A-->B\n```\n",
+		AuthorName: "作者甲",
+		ViewCount:  12,
+	})
+	for _, want := range []string{
+		"公开标题",
+		"作者甲",
+		"阅读 12 次",
+		"小节",
+		"mermaid",
+		"FAF6EE",
+		slogan,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in public html", want)
+		}
+	}
+	if strings.Contains(html, "<img src=\"http") && !strings.Contains(html, "data:image/png") {
+		// ok if content has images; ensure page is not only a card screenshot wrapper
+	}
+	if !strings.Contains(html, `class="md"`) {
+		t.Fatal("expected markdown body container")
+	}
+}

@@ -148,7 +148,7 @@ ON DUPLICATE KEY UPDATE
 	_, err := s.DB.ExecContext(ctx, q,
 		in.UserID, noteID, title, in.ContentMD, in.ContentText, assets,
 		author, strings.TrimSpace(in.AuthorAvatarURL),
-		NoteShareStatusPending, NoteShareRenderQueued,
+		NoteShareStatusPending, NoteShareRenderReady, // 公开页 Markdown 直出，无需截图出图
 		now, now, now,
 	)
 	if err != nil {
@@ -239,7 +239,7 @@ WHERE id = ?`, NoteShareRenderRendering, now, id)
 	return s.GetNoteShareByID(ctx, id)
 }
 
-// ClaimNoteShareForAIReview 抢占一条已出图待审任务。
+// ClaimNoteShareForAIReview 抢占一条待审任务（Markdown 直出后不再依赖长图）。
 func (s *Store) ClaimNoteShareForAIReview(ctx context.Context, now time.Time) (*NoteShareRow, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -248,11 +248,10 @@ func (s *Store) ClaimNoteShareForAIReview(ctx context.Context, now time.Time) (*
 	defer func() { _ = tx.Rollback() }()
 
 	q := `SELECT id FROM note_shares
-		WHERE status = ? AND render_status = ? AND ai_reviewed_at IS NULL
-		  AND card_image_url IS NOT NULL AND card_image_url <> ''
+		WHERE status = ? AND ai_reviewed_at IS NULL
 		ORDER BY updated_at ASC LIMIT 1 FOR UPDATE`
 	var id int64
-	err = tx.QueryRowContext(ctx, q, NoteShareStatusPending, NoteShareRenderReady).Scan(&id)
+	err = tx.QueryRowContext(ctx, q, NoteShareStatusPending).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
