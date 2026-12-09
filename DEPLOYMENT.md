@@ -65,6 +65,8 @@
      ` /share/{uid}/{noteId}` → `https://noteapi.kymjs.com/api/v1/public/shares/{uid}/{noteId}`（默认 HTML）。示例：
      完整示例见 `scripts/nginx-note-share.conf.example`。
    - **出图依赖**：`scripts/deploy.sh first-time` 会尝试安装 Chromium；也可手工安装并设置 `SHARE_CHROME_PATH`。未单独配置 `SHARE_WEBDAV_USERNAME/PASSWORD` 时可复用头像 WebDAV 凭据。  
+   - **systemd**：`scripts/noteapi.service` 须保持 `NoNewPrivileges=false`（Chromium 出图需要）；若日志出现 `cannot change profile for the next exec call: Operation not permitted`，检查该选项是否被改回 `true`，并确认已安装 Chromium。  
+
 
    - **头像上传**：反代默认 **`client_max_body_size` 常为 1m**，大于该值的请求会在到达 Go 之前被 **Nginx 以 413 HTML** 拒绝（与业务「最多 5MB」无关）。请在对应 `server` 或 `location` 中放宽，例如：
      ```nginx

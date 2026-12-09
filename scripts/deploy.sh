@@ -187,6 +187,8 @@ cmd_update() {
     fi
   fi
   build_binary
+  # 同步 systemd 单元（例如网页分享出图要求 NoNewPrivileges=false）
+  install_systemd_unit
   ensure_log_file_path_from_env_file
   systemctl restart "${SERVICE_NAME}.service"
   sleep 0.5
@@ -195,7 +197,7 @@ cmd_update() {
     journalctl -u "${SERVICE_NAME}.service" -n 30 --no-pager 2>/dev/null || true
     die "${SERVICE_NAME} 未能进入 active，请检查配置与日志"
   fi
-  log "已重启 ${SERVICE_NAME}（active）"
+  log "已重启 ${SERVICE_NAME}（active）；NoNewPrivileges=$(systemctl show "${SERVICE_NAME}" -p NoNewPrivileges --value 2>/dev/null || echo '?')"
   if [[ -n "${NOTEAPI_HEALTH_URL}" ]]; then
     if command -v curl >/dev/null 2>&1; then
       log "健康检查: curl -fsS ${NOTEAPI_HEALTH_URL}"
@@ -283,7 +285,7 @@ usage() {
 
 命令:
   first-time   首次安装依赖、编译、安装 systemd（需 root）
-  update       git pull（若存在 .git）、编译、重启服务（需 root）；若 export RUN_MIGRATE_ON_UPDATE=1 则先执行 migrate
+  update       git pull（若存在 .git）、编译、重装 systemd 单元、重启服务（需 root）；若 export RUN_MIGRATE_ON_UPDATE=1 则先执行 migrate
   build-only   仅编译 noteapi 与 issue_redemption_codes 到 \${DEPLOY_ROOT}/bin/（默认不需 root）
   migrate      按 deploy.local.env 中的 MYSQL_* 顺序执行 migrations/[0-9][0-9][0-9]_*.sql（含 018_feedback_replies_feedback_at、019_note_shares 等；需 mysql 客户端）
   rollback     用上次 update 备份的 *.prev 覆盖当前二进制并重启服务（需 root；依赖先前 BACKUP_BIN_ON_UPDATE=1）

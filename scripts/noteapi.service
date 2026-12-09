@@ -11,8 +11,10 @@ ExecStart=__BIN_PATH__
 Restart=on-failure
 RestartSec=5
 
-# 若希望非 root 运行，请创建专用用户并修改 User= 与目录权限
-NoNewPrivileges=true
+# 网页分享服务端 Chromium 出图需要创建/切换 profile；NoNewPrivileges=true
+# 会触发「cannot change profile for the next exec call: Operation not permitted」。
+# 若关闭网页分享出图且希望收紧权限，可改回 true。
+NoNewPrivileges=false
 
 [Install]
 WantedBy=multi-user.target

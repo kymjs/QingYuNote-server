@@ -58,17 +58,32 @@ func RenderQingyuLightPNG(ctx context.Context, in CardInput) ([]byte, error) {
 
 	height := estimateHeight(in.ContentMD)
 	fileURL := "file:///" + strings.ReplaceAll(filepath.ToSlash(htmlPath), " ", "%20")
+	// 独立 user-data-dir，避免 systemd NoNewPrivileges / 无主目录时
+	// 「cannot change profile for the next exec call: Operation not permitted」。
+	profileDir := filepath.Join(dir, "chrome-profile")
+	if err := os.MkdirAll(profileDir, 0700); err != nil {
+		return nil, err
+	}
 	args := []string{
 		"--headless=new",
 		"--disable-gpu",
 		"--hide-scrollbars",
 		"--no-sandbox",
+		"--disable-setuid-sandbox",
+		"--disable-dev-shm-usage",
+		"--disable-software-rasterizer",
+		"--user-data-dir=" + profileDir,
 		"--allow-file-access-from-files",
 		fmt.Sprintf("--window-size=%d,%d", cardWidthPx, height),
 		"--screenshot=" + outPath,
 		fileURL,
 	}
 	cmd := exec.CommandContext(ctx, chrome, args...)
+	cmd.Env = append(os.Environ(),
+		"HOME="+dir,
+		"XDG_CONFIG_HOME="+filepath.Join(dir, "xdg-config"),
+		"XDG_CACHE_HOME="+filepath.Join(dir, "xdg-cache"),
+	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := string(out)
