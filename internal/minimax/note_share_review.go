@@ -1,0 +1,126 @@
+package minimax
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const noteShareReviewSystemPrompt = `你是笔记公开分享内容审核员。只输出一个 JSON 对象，不要 markdown，不要其它文字。
+字段：
+pass: 布尔，内容是否允许公开展示
+reason: 中文，不通过时的简短原因；通过可为空字符串
+
+不通过（pass=false）的情形包括但不限于：
+违法犯罪教唆、暴恐、色情低俗、赌博诈骗、毒品、未成年人不当内容、严重人身攻击辱骂、明显侵权盗版导流、公民隐私非法披露。
+普通生活记录、学习笔记、工作备忘、技术文档应 pass=true。`
+
+// NoteShareVerdict 笔记分享审核结果。
+type NoteShareVerdict struct {
+	Pass   bool   `json:"pass"`
+	Reason string `json:"reason"`
+}
+
+// ReviewNoteShare 图文同审（长图 URL + 纯文本）。
+func ReviewNoteShare(ctx context.Context, baseURL, apiKey, model, cardImageURL, plainText string) (NoteShareVerdict, error) {
+	var zero NoteShareVerdict
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	key := strings.TrimSpace(apiKey)
+	model = strings.TrimSpace(model)
+	if base == "" || key == "" || model == "" {
+		return zero, fmt.Errorf("minimax_not_configured")
+	}
+	img := strings.TrimSpace(cardImageURL)
+	if img == "" {
+		return zero, fmt.Errorf("empty_image")
+	}
+	text := strings.TrimSpace(plainText)
+	if utf8.RuneCountInString(text) > 6000 {
+		r := []rune(text)
+		text = string(r[:6000])
+	}
+	hint := "请审核这篇即将公开展示的笔记分享（含截图与正文摘要）。"
+	if text != "" {
+		hint += "\n正文摘要：\n" + text
+	}
+	body := chatRequest{
+		Model: model,
+		Messages: []chatMessage{
+			{Role: "system", Content: noteShareReviewSystemPrompt},
+			{Role: "user", Content: []contentPart{
+				{Type: "text", Text: hint},
+				{Type: "image_url", ImageURL: &imageURL{URL: img}},
+			}},
+		},
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return zero, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(raw))
+	if err != nil {
+		return zero, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	cli := &http.Client{Timeout: 90 * time.Second}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return zero, err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return zero, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return zero, fmt.Errorf("minimax_http_%d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var parsed chatResponse
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return zero, err
+	}
+	if len(parsed.Choices) == 0 {
+		return zero, fmt.Errorf("minimax_empty_choices")
+	}
+	outText, err := contentToText(parsed.Choices[0].Message.Content)
+	if err != nil {
+		return zero, err
+	}
+	return ParseNoteShareVerdict(outText)
+}
+
+// ParseNoteShareVerdict 解析模型 JSON。
+func ParseNoteShareVerdict(text string) (NoteShareVerdict, error) {
+	var zero NoteShareVerdict
+	s := strings.TrimSpace(text)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "{") {
+		m := jsonObjectRe.FindString(s)
+		if m == "" {
+			return zero, fmt.Errorf("no_json")
+		}
+		s = m
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+		return zero, err
+	}
+	v := NoteShareVerdict{
+		Pass:   boolVal(raw["pass"]),
+		Reason: strings.TrimSpace(fmt.Sprint(raw["reason"])),
+	}
+	if v.Reason == "<nil>" {
+		v.Reason = ""
+	}
+	return v, nil
+}

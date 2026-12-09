@@ -112,6 +112,15 @@ type Config struct {
 	MiniMaxModel           string
 	MiniMaxBaseURL         string
 	MiniMaxReasoningEffort string
+
+	// 网页分享：对象存储 + 公网页域名 + 无头浏览器出图。
+	ShareWebDAVBaseURL   string
+	ShareWebDAVUsername  string
+	ShareWebDAVPassword  string
+	SharePublicBaseURL   string
+	SharePageBaseURL     string // 如 https://note.kymjs.com/share
+	ShareChromePath      string // 可选，空则自动探测 chrome/chromium
+	ShareRenderEnabled   bool
 }
 
 func getenv(key, def string) string {
@@ -220,6 +229,22 @@ func Load() *Config {
 		MiniMaxModel:           getenv("MINIMAX_MODEL", "MiniMax-M2.7"),
 		MiniMaxBaseURL:         strings.TrimRight(getenv("MINIMAX_BASE_URL", defaultMiniMaxBaseURL), "/"),
 		MiniMaxReasoningEffort: getenv("MINIMAX_REASONING_EFFORT", ""),
+
+		ShareWebDAVBaseURL:  getenv("SHARE_WEBDAV_BASE_URL", "https://cdn.kymjs.com:5006/cdn/note-share"),
+		ShareWebDAVUsername: getenv("SHARE_WEBDAV_USERNAME", ""),
+		ShareWebDAVPassword: getenv("SHARE_WEBDAV_PASSWORD", ""),
+		SharePublicBaseURL:  strings.TrimRight(getenv("SHARE_PUBLIC_BASE_URL", "http://cdn.kymjs.com:8843/note-share"), "/"),
+		SharePageBaseURL:    strings.TrimRight(getenv("SHARE_PAGE_BASE_URL", "https://note.kymjs.com/share"), "/"),
+		ShareChromePath:     getenv("SHARE_CHROME_PATH", ""),
+		ShareRenderEnabled:  parseBoolDefaultTrue("SHARE_RENDER_ENABLED"),
+	}
+
+	// 未单独配置分享 WebDAV 账号时复用头像上传凭据。
+	if strings.TrimSpace(c.ShareWebDAVUsername) == "" {
+		c.ShareWebDAVUsername = c.AvatarWebDAVUsername
+	}
+	if c.ShareWebDAVPassword == "" {
+		c.ShareWebDAVPassword = c.AvatarWebDAVPassword
 	}
 
 	if c.JWTSecret == "" {
@@ -230,6 +255,9 @@ func Load() *Config {
 	}
 	if !c.AvatarWebDAVConfigured() {
 		log.Printf("warning: AVATAR_WEBDAV_USERNAME / PASSWORD unset — avatar upload returns 503 until set")
+	}
+	if !c.ShareWebDAVConfigured() {
+		log.Printf("warning: SHARE_WEBDAV_* / avatar credentials unset — note web share upload returns 503 until set")
 	}
 	if !c.AdminConfigured() {
 		log.Printf("warning: ADMIN_USERNAME / ADMIN_PASSWORD unset — admin panel login returns 503 until set")
@@ -267,6 +295,27 @@ func (c *Config) AvatarWebDAVConfigured() bool {
 	return strings.TrimSpace(c.AvatarWebDAVBaseURL) != "" &&
 		strings.TrimSpace(c.AvatarWebDAVUsername) != "" &&
 		strings.TrimSpace(c.AvatarWebDAVPassword) != ""
+}
+
+// ShareWebDAVConfigured 为 true 时允许网页分享附件/长图上传。
+func (c *Config) ShareWebDAVConfigured() bool {
+	return strings.TrimSpace(c.ShareWebDAVBaseURL) != "" &&
+		strings.TrimSpace(c.ShareWebDAVUsername) != "" &&
+		strings.TrimSpace(c.ShareWebDAVPassword) != "" &&
+		strings.TrimSpace(c.SharePublicBaseURL) != ""
+}
+
+func parseBoolDefaultTrue(key string) bool {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return true
+	}
+	switch strings.ToLower(raw) {
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
 }
 
 func (c *Config) AppMarketWebDAVConfigured() bool {

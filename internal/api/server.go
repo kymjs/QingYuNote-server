@@ -48,6 +48,7 @@ func NewServer(cfg *config.Config, st *store.Store) (*Server, error) {
 		releaseManifests:     release.NewProvider(),
 		smsQuota:             smsquota.New(smsPublicQuotaPerWindow, 24*time.Hour),
 	}
+	s.startShareWorkers()
 	return s, nil
 }
 
@@ -67,6 +68,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/referral/claim", s.handleReferralClaim)
 	mux.HandleFunc("GET /api/v1/referral/history", s.handleReferralHistory)
 	mux.HandleFunc("POST /api/v1/vip-page/view", s.handleVipPageView)
+	mux.HandleFunc("GET /api/v1/public/shares/{userId}/{noteId}", s.handlePublicShare)
 	mux.HandleFunc("POST /api/v1/feedback", s.handleSubmitFeedback)
 	mux.HandleFunc("POST /api/v1/feedback/reply", s.handleCreateFeedbackReply)
 	mux.HandleFunc("GET /api/v1/me/feedback-reply", s.auth(s.handleGetMyFeedbackReply))
@@ -90,6 +92,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/me/profile/phone/sms/send", s.auth(s.handleSendProfilePhoneSms))
 	mux.HandleFunc("POST /api/v1/me/password/sms/send", s.auth(s.handleSendPasswordSms))
 	mux.HandleFunc("POST /api/v1/me/avatar", s.auth(s.handlePostAvatar))
+	mux.HandleFunc("POST /api/v1/me/shares", s.auth(s.handleCreateShare))
+	mux.HandleFunc("GET /api/v1/me/shares/quota", s.auth(s.handleGetShareQuota))
+	mux.HandleFunc("POST /api/v1/me/shares/assets", s.auth(s.handlePostShareAsset))
 	mux.HandleFunc("GET /api/v1/me/app-store-review-campaign", s.auth(s.handleGetAppStoreReviewCampaign))
 	mux.HandleFunc("POST /api/v1/me/app-store-review-campaign/screenshot", s.auth(s.handlePostAppStoreReviewScreenshot))
 	mux.HandleFunc("DELETE /api/v1/me", s.auth(s.handleDeleteAccount))
@@ -106,6 +111,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/auth/login", s.handleAdminLogin)
 	mux.HandleFunc("GET /api/v1/admin/users", s.adminAuth(s.handleAdminListUsers))
 	mux.HandleFunc("GET /api/v1/admin/users/referrals", s.adminAuth(s.handleAdminUserReferrals))
+	mux.HandleFunc("GET /api/v1/admin/shares", s.adminAuth(s.handleAdminListShares))
+	mux.HandleFunc("POST /api/v1/admin/shares/take-down", s.adminAuth(s.handleAdminTakeDownShare))
+	mux.HandleFunc("PATCH /api/v1/admin/users/share-limit", s.adminAuth(s.handleAdminPatchShareLimit))
+	mux.HandleFunc("POST /api/v1/admin/users/share-limit", s.adminAuth(s.handleAdminPatchShareLimit))
 	mux.HandleFunc("GET /api/v1/admin/referral/popup-stats", s.adminAuth(s.handleAdminInvitePopupStats))
 	mux.HandleFunc("GET /api/v1/admin/vip-page/views", s.adminAuth(s.handleAdminVipPageViews))
 	mux.HandleFunc("POST /api/v1/admin/redemption-codes", s.adminAuth(s.handleAdminCreateRedemptionCodes))

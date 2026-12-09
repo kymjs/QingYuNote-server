@@ -118,6 +118,16 @@ cmd_first_time() {
   log "=== 首次部署 ==="
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates curl >/dev/null || true
+  # 网页分享服务端出图依赖无头 Chrome/Chromium（可用 SHARE_CHROME_PATH 覆盖探测路径）
+  if ! command -v google-chrome >/dev/null 2>&1 \
+    && ! command -v google-chrome-stable >/dev/null 2>&1 \
+    && ! command -v chromium >/dev/null 2>&1 \
+    && ! command -v chromium-browser >/dev/null 2>&1; then
+    log "安装 Chromium（网页分享长图渲染）；若 apt 源无包请手工安装 Chrome 并设置 SHARE_CHROME_PATH"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chromium-browser >/dev/null 2>&1 \
+      || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chromium >/dev/null 2>&1 \
+      || log "未能通过 apt 安装 chromium/chromium-browser，请稍后手工安装并在 ${ENV_FILE} 配置 SHARE_CHROME_PATH"
+  fi
 
   mkdir -p "${DEPLOY_ROOT}/bin"
   build_binary
@@ -138,12 +148,13 @@ cmd_first_time() {
 
   log ""
   log "后续手工步骤："
-  log "  1) 编辑 ${ENV_FILE}（至少 MYSQL_DSN、JWT_SECRET、业务密钥；头像上传、应用市场好评截图与版本同步需 AVATAR_WEBDAV_USERNAME/PASSWORD，并确认 APP_MARKET_WEBDAV_BASE_URL 可读写 /cdn/note 下的 config.json、config_hw.json、ios.json；应用市场好评审核需 MINIMAX_TOKEN_PLAN_KEY / MINIMAX_MODEL；兑换码签发需 REDEMPTION_ISSUE_SECRET、FEISHU_REDEMPTION_WEBHOOK_URL，见 .env.example；可选取消注释 LOG_FILE= 以追加写文件日志）"
+  log "  1) 编辑 ${ENV_FILE}（至少 MYSQL_DSN、JWT_SECRET、业务密钥；头像上传、应用市场好评截图与版本同步需 AVATAR_WEBDAV_USERNAME/PASSWORD，并确认 APP_MARKET_WEBDAV_BASE_URL 可读写 /cdn/note 下的 config.json、config_hw.json、ios.json；应用市场好评审核与网页分享 AI 审核需 MINIMAX_TOKEN_PLAN_KEY / MINIMAX_MODEL；网页分享需 SHARE_WEBDAV_* / SHARE_PUBLIC_BASE_URL / SHARE_PAGE_BASE_URL（账号可留空以复用 AVATAR_WEBDAV_*），可选 SHARE_CHROME_PATH、SHARE_RENDER_ENABLED；兑换码签发需 REDEMPTION_ISSUE_SECRET、FEISHU_REDEMPTION_WEBHOOK_URL，见 .env.example；可选取消注释 LOG_FILE= 以追加写文件日志）"
   log "  2) MySQL 迁移（推荐在填写 scripts/deploy.local.env 的 MYSQL_* 后执行）:"
   log "       sudo ${SCRIPT_DIR}/deploy.sh migrate"
-  log "     （按文件名排序执行 migrations/[0-9][0-9][0-9]_*.sql，含 018_feedback_replies_feedback_at.sql；详见 DEPLOYMENT.md）"
+  log "     （按文件名排序执行 migrations/[0-9][0-9][0-9]_*.sql，含 018_feedback_replies_feedback_at.sql、019_note_shares.sql；详见 DEPLOYMENT.md）"
   log "  3) systemctl start ${SERVICE_NAME} && systemctl status ${SERVICE_NAME}"
-  log "  4) 配置 Nginx/Caddy 反代到 LISTEN_ADDR（默认 :9443）；反代须传真实客户端 IP（X-Forwarded-For），否则公开短信频控的 IP 维度会失真（见 DEPLOYMENT.md 与 TECHNICAL.md 第 2.11 节）"
+  log "  4) 配置 Nginx/Caddy 反代到 LISTEN_ADDR（默认 :9443）；反代须传真实客户端 IP（X-Forwarded-For），否则公开短信频控 / 分享阅读去重的 IP 维度会失真（见 DEPLOYMENT.md 与 TECHNICAL.md 第 2.11 节）"
+  log "     网页分享公开页：在 note.kymjs.com 上将 /share/{uid}/{noteId} 反代到 noteapi /api/v1/public/shares/{uid}/{noteId}（示例见 scripts/nginx-note-share.conf.example）"
   log "  5) 签发兑换码（需在同一主机 source ${ENV_FILE} 或导出 MYSQL_DSN、REDEMPTION_ISSUE_SECRET）:"
   log "       ${ISSUE_TOOL_PATH} -plan monthly -count 1 -issuer-secret \"\$REDEMPTION_ISSUE_SECRET\""
   log ""
@@ -235,7 +246,7 @@ cmd_migrate() {
     run_sql "${f}"
   done
   unset MYSQL_PWD
-  log "迁移完成（共 ${#sorted[@]} 个 SQL；003/008/018 等按列检测可跳过重复 ALTER，014/015/016/017 等 CREATE IF NOT EXISTS 可重复执行）"
+  log "迁移完成（共 ${#sorted[@]} 个 SQL；003/008/018/019 等按列检测可跳过重复 ALTER，014/015/016/017/019 表 CREATE IF NOT EXISTS 可重复执行；019 含网页分享 note_shares / 额度 / 阅读去重）"
 }
 
 cmd_rollback() {
@@ -274,7 +285,7 @@ usage() {
   first-time   首次安装依赖、编译、安装 systemd（需 root）
   update       git pull（若存在 .git）、编译、重启服务（需 root）；若 export RUN_MIGRATE_ON_UPDATE=1 则先执行 migrate
   build-only   仅编译 noteapi 与 issue_redemption_codes 到 \${DEPLOY_ROOT}/bin/（默认不需 root）
-  migrate      按 deploy.local.env 中的 MYSQL_* 顺序执行 migrations/[0-9][0-9][0-9]_*.sql（含 018_feedback_replies_feedback_at 等；需 mysql 客户端）
+  migrate      按 deploy.local.env 中的 MYSQL_* 顺序执行 migrations/[0-9][0-9][0-9]_*.sql（含 018_feedback_replies_feedback_at、019_note_shares 等；需 mysql 客户端）
   rollback     用上次 update 备份的 *.prev 覆盖当前二进制并重启服务（需 root；依赖先前 BACKUP_BIN_ON_UPDATE=1）
 
 机密配置（勿提交 Git）:
@@ -286,7 +297,7 @@ usage() {
   ENV_FILE=${ENV_FILE}
   SERVICE_NAME=${SERVICE_NAME}
   GIT_REMOTE_PULL=${GIT_REMOTE_PULL}   # update 时是否 git pull，设为 0 可跳过
-  RUN_MIGRATE_ON_UPDATE=${RUN_MIGRATE_ON_UPDATE}   # 设为 1 时 update 会先执行 migrate（须已配置 MYSQL_*）
+  RUN_MIGRATE_ON_UPDATE=${RUN_MIGRATE_ON_UPDATE}   # 设为 1 时 update 会先执行 migrate（须已配置 MYSQL_*；含 019 网页分享）
   BACKUP_BIN_ON_UPDATE=${BACKUP_BIN_ON_UPDATE}     # 设为 0 可跳过编译前备份 noteapi/issue 工具为 .prev
   NOTEAPI_HEALTH_URL   # 例如 http://127.0.0.1:9443/healthz；设置后 update 重启成功会 curl 冒烟
 
@@ -294,9 +305,12 @@ usage() {
   echo 'LOG_FILE=/var/log/noteapi.log' >> /etc/noteapi.env
   （或在编辑器中取消 .env.example 里 LOG_FILE 一行的注释后同步到 ENV_FILE）
   first-time / update 会根据 ENV_FILE 中的 LOG_FILE 自动创建目录与空文件。
+  网页分享相关键（写入 ENV_FILE，见 .env.example）：SHARE_WEBDAV_*、SHARE_PUBLIC_BASE_URL、SHARE_PAGE_BASE_URL、SHARE_CHROME_PATH、SHARE_RENDER_ENABLED。
+  官网 /share 反代示例：scripts/nginx-note-share.conf.example
 
 示例:
   sudo DEPLOY_ROOT=/opt/noteapi ./scripts/deploy.sh first-time
+  sudo ./scripts/deploy.sh migrate    # 含 019_note_shares.sql
   sudo ./scripts/deploy.sh update
   sudo ./scripts/deploy.sh rollback   # 新版本异常时恢复上一版二进制
 EOF

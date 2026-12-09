@@ -128,19 +128,21 @@ type adminCloudServiceWire struct {
 }
 
 type adminUserWire struct {
-	ID                int64                     `json:"id"`
-	RegisterSource    string                    `json:"register_source"`
-	Phone             *string                   `json:"phone"`
-	Nickname          *string                   `json:"nickname"`
-	AvatarURL         *string                   `json:"avatar_url"`
-	QingyuActive      bool                      `json:"qingyu_active"`
-	QingyuExpiresAt   string                    `json:"qingyu_expires_at,omitempty"`
-	QingyuIsLifetime  bool                      `json:"qingyu_is_lifetime"`
-	CloudService      adminCloudServiceWire     `json:"cloud_service"`
-	TotalRechargeYuan float64                   `json:"total_recharge_yuan"`
-	RechargeRecords   []adminRechargeRecordWire `json:"recharge_records"`
-	DeviceUsage       []adminDeviceUsageWire    `json:"device_usage"`
-	InviteCount       int64                     `json:"invite_count"`
+	ID                   int64                     `json:"id"`
+	RegisterSource       string                    `json:"register_source"`
+	Phone                *string                   `json:"phone"`
+	Nickname             *string                   `json:"nickname"`
+	AvatarURL            *string                   `json:"avatar_url"`
+	QingyuActive         bool                      `json:"qingyu_active"`
+	QingyuExpiresAt      string                    `json:"qingyu_expires_at,omitempty"`
+	QingyuIsLifetime     bool                      `json:"qingyu_is_lifetime"`
+	CloudService         adminCloudServiceWire     `json:"cloud_service"`
+	TotalRechargeYuan    float64                   `json:"total_recharge_yuan"`
+	RechargeRecords      []adminRechargeRecordWire `json:"recharge_records"`
+	DeviceUsage          []adminDeviceUsageWire    `json:"device_usage"`
+	InviteCount          int64                     `json:"invite_count"`
+	ShareDailyLimit      int                       `json:"share_daily_limit"`
+	ShareRemainingToday  int                       `json:"share_remaining_today"`
 }
 
 // 同一事务内创建用户与首条 OAuth identity 时 created_at 应几乎相同；手机号注册后再绑定第三方则 identity 更晚，仍视为验证码注册。
@@ -258,6 +260,11 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 		loc = time.UTC
 	}
 	now := time.Now().UTC()
+	shareLimits, shareUsed, err := s.Store.ListShareDailyLimitsAndUsed(ctx, userIDs, now)
+	if err != nil {
+		// 未跑 019 迁移时降级，避免整页不可用。
+		shareLimits, shareUsed = map[int64]int{}, map[int64]int{}
+	}
 	out := make([]adminUserWire, 0, len(rows))
 	for _, row := range rows {
 		var sub *store.SubscriptionRow
@@ -282,20 +289,31 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 				LastTime:   d.LastActiveAt.In(loc).Format("2006-01-02 15:04:05"),
 			})
 		}
+		limit := shareLimits[row.ID]
+		if limit <= 0 {
+			limit = store.DefaultShareDailyLimit
+		}
+		used := shareUsed[row.ID]
+		rem := limit - used
+		if rem < 0 {
+			rem = 0
+		}
 		wire := adminUserWire{
-			ID:                row.ID,
-			RegisterSource:    adminRegisterSource(row.CreatedAt, row.FirstIdentityProv, row.FirstIdentityAt),
-			Phone:             strPtrOrNil(row.Phone),
-			Nickname:          strPtrOrNil(row.DisplayName),
-			AvatarURL:         strPtrOrNil(row.AvatarURL),
-			QingyuActive:      qingyuOK,
-			QingyuExpiresAt:   expYmd,
-			QingyuIsLifetime:  life,
-			CloudService:      adminCloudServiceFromRow(qingyuOK, syncByUser[row.ID]),
-			TotalRechargeYuan: float64(row.TotalRechargeFen) / 100.0,
-			RechargeRecords:   wireRecs,
-			DeviceUsage:       wireDevs,
-			InviteCount:       inviteByUser[row.ID],
+			ID:                  row.ID,
+			RegisterSource:      adminRegisterSource(row.CreatedAt, row.FirstIdentityProv, row.FirstIdentityAt),
+			Phone:               strPtrOrNil(row.Phone),
+			Nickname:            strPtrOrNil(row.DisplayName),
+			AvatarURL:           strPtrOrNil(row.AvatarURL),
+			QingyuActive:        qingyuOK,
+			QingyuExpiresAt:     expYmd,
+			QingyuIsLifetime:    life,
+			CloudService:        adminCloudServiceFromRow(qingyuOK, syncByUser[row.ID]),
+			TotalRechargeYuan:   float64(row.TotalRechargeFen) / 100.0,
+			RechargeRecords:     wireRecs,
+			DeviceUsage:         wireDevs,
+			InviteCount:         inviteByUser[row.ID],
+			ShareDailyLimit:     limit,
+			ShareRemainingToday: rem,
 		}
 		out = append(out, wire)
 	}

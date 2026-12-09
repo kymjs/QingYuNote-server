@@ -56,10 +56,16 @@
    - `migrations/016_app_store_review_campaign.sql`（应用市场好评活动 `app_store_review_campaign`；`CREATE TABLE IF NOT EXISTS`，可重复执行）
    - `migrations/017_feedback_replies.sql`（官方反馈回复表 `feedback_replies`；`CREATE TABLE IF NOT EXISTS`，可重复执行）
    - `migrations/018_feedback_replies_feedback_at.sql`（`feedback_replies.feedback_at` 用户反馈时间；按列检测可重复执行）
+   - `migrations/019_note_shares.sql`（网页分享快照 / 额度 / 阅读去重；`users.share_daily_limit`；可重复执行）
 4. **配置环境变量**：复制 `server/.env.example` 为机器上的机密文件（例如 `/etc/noteapi.env`），填写 `MYSQL_DSN`、`JWT_SECRET`、各业务变量。
 5. **编译**：在 `server` 目录执行 `go build -o /usr/local/bin/noteapi ./cmd/noteapi`（路径可自定）。
 6. **systemd**：使用 `scripts/noteapi.service` 模板，把 `EnvironmentFile` 指向上面的 env 文件，`ExecStart` 指向二进制与监听地址。
 7. **反向代理**：Nginx/Caddy 将 `https://noteapi.kymjs.com` 反代到 `127.0.0.1:9443`（或你在 `LISTEN_ADDR` 设的端口）。  
+   - **网页分享公开页**：将 `https://note.kymjs.com/share/` 反代到 noteapi：  
+     ` /share/{uid}/{noteId}` → `https://noteapi.kymjs.com/api/v1/public/shares/{uid}/{noteId}`（默认 HTML）。示例：
+     完整示例见 `scripts/nginx-note-share.conf.example`。
+   - **出图依赖**：`scripts/deploy.sh first-time` 会尝试安装 Chromium；也可手工安装并设置 `SHARE_CHROME_PATH`。未单独配置 `SHARE_WEBDAV_USERNAME/PASSWORD` 时可复用头像 WebDAV 凭据。  
+
    - **头像上传**：反代默认 **`client_max_body_size` 常为 1m**，大于该值的请求会在到达 Go 之前被 **Nginx 以 413 HTML** 拒绝（与业务「最多 5MB」无关）。请在对应 `server` 或 `location` 中放宽，例如：
      ```nginx
      client_max_body_size 10m;
@@ -82,8 +88,9 @@
 
 1. 拉取最新代码（或上传新压缩包解压）。
 2. **若有新的 SQL 迁移**：在维护窗口先备份数据库（见下文「回滚」），再执行迁移，最后再起新版本二进制。
-   - 一键：`sudo ./scripts/deploy.sh migrate`（按 `deploy.local.env` 连接数据库，顺序执行 `migrations/[0-9][0-9][0-9]_*.sql`，含 `004`–`018` 等全部编号迁移，含官方反馈回复 `017`/`018`）。
-   - `001`、`002` 本身具备幂等或可重复特性；**`003_user_profile.sql`、`008_user_device_sessions_app_version.sql`、`018_feedback_replies_feedback_at.sql` 通过检测列是否已存在跳过重复 `ALTER`**；**`014`–`017` 为 `CREATE TABLE IF NOT EXISTS`**，已在运行且库里已有数据的实例也可安全执行（重复执行不会报错）。
+   - 一键：`sudo ./scripts/deploy.sh migrate`（按 `deploy.local.env` 连接数据库，顺序执行 `migrations/[0-9][0-9][0-9]_*.sql`，含 `004`–`019` 等全部编号迁移，含官方反馈回复 `017`/`018`、网页分享 `019`）。
+   - `001`、`002` 本身具备幂等或可重复特性；**`003_user_profile.sql`、`008_user_device_sessions_app_version.sql`、`018_feedback_replies_feedback_at.sql`、`019` 中 `users.share_daily_limit` 通过检测列是否已存在跳过重复 `ALTER`**；**`014`–`017`、`019` 表为 `CREATE TABLE IF NOT EXISTS`**，已在运行且库里已有数据的实例也可安全执行（重复执行不会报错）。
+   - **网页分享上线**：`first-time` 会尝试 apt 安装 Chromium；请在 `/etc/noteapi.env` 配置 `SHARE_*`（见 `.env.example` / `scripts/deploy.local.env.example`），并在 `note.kymjs.com` 按 `scripts/nginx-note-share.conf.example` 反代 `/share/`。
    - 若在 `deploy.local.env` 设置 **`RUN_MIGRATE_ON_UPDATE=1`**，`sudo ./scripts/deploy.sh update` 会在编译前自动执行上述 migrate（须已配置 `MYSQL_*`）。
    - 若你只上线过旧二进制、从未执行过 `003`，发布含「个人信息」的版本前**必须先跑完 `003`**，再重启服务，否则读写资料相关接口会缺列。
    - 发布含 **panel「充值页埋点」** / `POST /api/v1/vip-page/view` 的版本前，须已执行 **`014_vip_page_views.sql`**（或完整 `migrate`），再 `update` 重启服务。
