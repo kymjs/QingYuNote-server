@@ -46,10 +46,8 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 			t.Fatalf("missing %q in public html", want)
 		}
 	}
-	if strings.Contains(html, "<img src=\"http") && !strings.Contains(html, "data:image/png") {
-		// ok if content has images; ensure page is not only a card screenshot wrapper
-	}
 	if !strings.Contains(html, `class="md"`) {
 		t.Fatal("expected markdown body container")
 	}
 }
+

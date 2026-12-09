@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"unicode/utf8"
@@ -250,15 +249,25 @@ func BuildCardHTML(in CardInput) string {
   h1{font-size:26px;line-height:1.35;margin:0 0 14px;font-weight:700;color:#333;}
   .md{font-size:16px;line-height:1.7;color:#333;word-break:break-word;}
   .md h1,.md h2,.md h3{margin:1em 0 0.4em;line-height:1.3;}
+  .md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:1em 0 0.4em;line-height:1.3;}
   .md p{margin:0.55em 0;}
+  .md ul,.md ol{margin:0.45em 0;padding-left:1.4em;}
+  .md ul.task-list{list-style:none;padding-left:0;}
+  .md .task{margin:0.35em 0;}
+  .md .task label{display:flex;align-items:flex-start;gap:8px;cursor:default;}
+  .md .task input[type=checkbox]{margin-top:0.35em;flex:none;accent-color:#4A7C59;}
   .md pre,.md code{background:#F0F0EC;border-radius:6px;}
   .md pre{padding:12px;overflow:auto;font-size:13px;}
+  .md pre.math{white-space:pre-wrap;}
   .md code{padding:1px 4px;font-family:ui-monospace,Consolas,monospace;}
   .md pre code{padding:0;background:transparent;}
   .md blockquote{margin:0.6em 0;padding-left:12px;border-left:3px solid rgba(170,170,170,0.5);color:#666;}
   .md img{max-width:100%%;border-radius:8px;display:block;margin:10px 0;}
   .md hr{border:none;border-top:1px solid rgba(170,170,170,0.33);margin:16px 0;}
   .md .mermaid{background:#fff;border-radius:8px;padding:8px;margin:12px 0;}
+  .md .table-wrap{overflow:auto;margin:12px 0;}
+  .md table{border-collapse:collapse;width:100%%;font-size:14px;}
+  .md th,.md td{border:1px solid rgba(170,170,170,0.45);padding:8px 10px;}
   .footer{display:flex;align-items:center;gap:12px;margin-top:22px;padding-top:14px;border-top:1px solid rgba(170,170,170,0.33);}
   .footer .slogan{flex:1;font-size:12px;color:#888;line-height:1.4;}
   .footer img.qr{width:72px;height:72px;flex:none;}
@@ -278,103 +287,4 @@ func BuildCardHTML(in CardInput) string {
   try { mermaid.initialize({ startOnLoad: true, theme: "neutral" }); } catch (e) {}
 </script>
 </body></html>`, cardWidthPx, avatarHTML, author, title, body, qr, html.EscapeString(slogan))
-}
-
-var (
-	reFence   = regexp.MustCompile("(?s)```([a-zA-Z0-9_-]*)\\n(.*?)```")
-	reInline  = regexp.MustCompile("`([^`]+)`")
-	reImage   = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
-	reLink    = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
-	reHeading = regexp.MustCompile(`(?m)^(#{1,3})\s+(.+)$`)
-	reHR      = regexp.MustCompile(`(?m)^---\s*$`)
-	reUL      = regexp.MustCompile(`(?m)^[-*]\s+(.+)$`)
-	reQuote   = regexp.MustCompile(`(?m)^>\s?(.*)$`)
-)
-
-func markdownToHTML(md string) string {
-	md = strings.ReplaceAll(md, "\r\n", "\n")
-	fences := []string{}
-	md = reFence.ReplaceAllStringFunc(md, func(m string) string {
-		sub := reFence.FindStringSubmatch(m)
-		if len(sub) < 3 {
-			return m
-		}
-		lang := strings.ToLower(strings.TrimSpace(sub[1]))
-		code := sub[2]
-		var block string
-		if lang == "mermaid" || lang == "mindmap" || lang == "flowchart" || lang == "graph" {
-			block = `<div class="mermaid">` + html.EscapeString(strings.TrimSpace(code)) + `</div>`
-		} else {
-			block = `<pre><code>` + html.EscapeString(code) + `</code></pre>`
-		}
-		fences = append(fences, block)
-		return fmt.Sprintf("\n@@FENCE%d@@\n", len(fences)-1)
-	})
-	var b strings.Builder
-	for _, line := range strings.Split(md, "\n") {
-		trim := strings.TrimSpace(line)
-		if trim == "" {
-			continue
-		}
-		if strings.HasPrefix(trim, "@@FENCE") && strings.HasSuffix(trim, "@@") {
-			b.WriteString(trim)
-			b.WriteByte('\n')
-			continue
-		}
-		if reHR.MatchString(line) {
-			b.WriteString("<hr/>\n")
-			continue
-		}
-		if m := reHeading.FindStringSubmatch(line); len(m) == 3 {
-			level := len(m[1])
-			fmt.Fprintf(&b, "<h%d>%s</h%d>\n", level, inlineFormat(m[2]), level)
-			continue
-		}
-		if m := reUL.FindStringSubmatch(line); len(m) == 2 {
-			fmt.Fprintf(&b, "<p>• %s</p>\n", inlineFormat(m[1]))
-			continue
-		}
-		if m := reQuote.FindStringSubmatch(line); len(m) == 2 {
-			fmt.Fprintf(&b, "<blockquote>%s</blockquote>\n", inlineFormat(m[1]))
-			continue
-		}
-		fmt.Fprintf(&b, "<p>%s</p>\n", inlineFormat(line))
-	}
-	out := b.String()
-	for i, block := range fences {
-		out = strings.ReplaceAll(out, fmt.Sprintf("@@FENCE%d@@", i), block)
-	}
-	return out
-}
-
-func inlineFormat(s string) string {
-	s = reImage.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reImage.FindStringSubmatch(m)
-		if len(sub) < 3 {
-			return html.EscapeString(m)
-		}
-		src := strings.TrimSpace(sub[2])
-		if !(strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") || strings.HasPrefix(src, "data:")) {
-			return html.EscapeString(m)
-		}
-		return fmt.Sprintf(`<img src="%s" alt="%s"/>`, html.EscapeString(src), html.EscapeString(sub[1]))
-	})
-	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reLink.FindStringSubmatch(m)
-		if len(sub) < 3 {
-			return html.EscapeString(m)
-		}
-		return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(sub[2]), html.EscapeString(sub[1]))
-	})
-	s = reInline.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reInline.FindStringSubmatch(m)
-		if len(sub) < 2 {
-			return html.EscapeString(m)
-		}
-		return `<code>` + html.EscapeString(sub[1]) + `</code>`
-	})
-	if !strings.Contains(s, "<") {
-		return html.EscapeString(s)
-	}
-	return s
 }
