@@ -113,6 +113,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/users/referrals", s.adminAuth(s.handleAdminUserReferrals))
 	mux.HandleFunc("GET /api/v1/admin/shares", s.adminAuth(s.handleAdminListShares))
 	mux.HandleFunc("POST /api/v1/admin/shares/take-down", s.adminAuth(s.handleAdminTakeDownShare))
+	mux.HandleFunc("POST /api/v1/admin/shares/review", s.adminAuth(s.handleAdminReviewShare))
 	mux.HandleFunc("PATCH /api/v1/admin/users/share-limit", s.adminAuth(s.handleAdminPatchShareLimit))
 	mux.HandleFunc("POST /api/v1/admin/users/share-limit", s.adminAuth(s.handleAdminPatchShareLimit))
 	mux.HandleFunc("GET /api/v1/admin/referral/popup-stats", s.adminAuth(s.handleAdminInvitePopupStats))

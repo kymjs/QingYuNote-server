@@ -132,6 +132,36 @@ func (s *Server) handleAdminTakeDownShare(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (s *Server) handleAdminReviewShare(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+		return
+	}
+	var req struct {
+		UserID int64  `json:"user_id"`
+		NoteID string `json:"note_id"`
+		Pass   bool   `json:"pass"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || req.UserID <= 0 || strings.TrimSpace(req.NoteID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
+	if err := s.Store.SetNoteShareReview(r.Context(), req.UserID, req.NoteID, req.Pass, time.Now().UTC()); err != nil {
+		if errors.Is(err, store.ErrNoteShareNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleAdminPatchShareLimit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPatch && r.Method != http.MethodPost {
 		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)

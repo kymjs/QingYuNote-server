@@ -334,6 +334,25 @@ WHERE user_id = ? AND note_id = ?`, NoteShareStatusTakenDown, now, userID, strin
 	return nil
 }
 
+// SetNoteShareReview 人工审核：pass=true → approved；pass=false → rejected。
+func (s *Store) SetNoteShareReview(ctx context.Context, userID int64, noteID string, pass bool, now time.Time) error {
+	status := NoteShareStatusRejected
+	if pass {
+		status = NoteShareStatusApproved
+	}
+	res, err := s.DB.ExecContext(ctx, `
+UPDATE note_shares SET status = ?, updated_at = ?
+WHERE user_id = ? AND note_id = ?`, status, now, userID, strings.TrimSpace(noteID))
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNoteShareNotFound
+	}
+	return nil
+}
+
 // TryConsumeShareQuota 同日同笔记已占额则返回 already=true 且不报错；否则在未超限时插入占额行。
 func (s *Store) TryConsumeShareQuota(ctx context.Context, userID int64, noteID string, day time.Time, limit int) (already bool, remaining int, err error) {
 	if limit <= 0 {
@@ -605,8 +624,13 @@ func (s *Store) ListAdminNoteShares(ctx context.Context, p AdminNoteShareListPar
 		args = append(args, nid)
 	}
 	if st := strings.TrimSpace(p.Status); st != "" {
-		where = append(where, "status = ?")
-		args = append(args, st)
+		if st == "not_approved" {
+			where = append(where, "status <> ?")
+			args = append(args, NoteShareStatusApproved)
+		} else {
+			where = append(where, "status = ?")
+			args = append(args, st)
+		}
 	}
 	if p.From != nil {
 		where = append(where, "shared_at >= ?")
