@@ -88,11 +88,21 @@ func (s *Server) handleAdminListShares(w http.ResponseWriter, r *http.Request) {
 			"author_avatar_url": row.AuthorAvatarURL,
 		})
 	}
+	stats, statsErr := s.Store.GetAdminShareStats(r.Context())
+	if statsErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"shares":    out,
 		"total":     list.Total,
 		"page":      pageOrOne(page),
 		"page_size": store.AdminNoteSharesPageSize,
+		"stats": map[string]any{
+			"total_shares":  stats.TotalShares,
+			"plaza_listed":  stats.PlazaListed,
+			"total_reposts": stats.TotalReposts,
+		},
 	})
 }
 

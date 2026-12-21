@@ -64,6 +64,10 @@ type NoteShareRow struct {
 	SharedAt        time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	NoteType        int
+	PayloadJSON     string
+	PlazaRankedAt   sql.NullTime
+	RepostCount     int64
 }
 
 func (r NoteShareRow) Assets() ([]NoteShareAsset, error) {
@@ -88,6 +92,9 @@ type UpsertNoteShareInput struct {
 	AssetsJSON      string
 	AuthorName      string
 	AuthorAvatarURL string
+	NoteType        int
+	PayloadJSON     string
+	UpdateRank      bool
 	Now             time.Time
 }
 
@@ -113,17 +120,31 @@ func (s *Store) UpsertNoteShare(ctx context.Context, in UpsertNoteShareInput) (*
 	if author == "" {
 		author = "轻羽云笔记用户"
 	}
+	noteType := in.NoteType
+	if noteType <= 0 {
+		noteType = 1
+	}
+	payload := strings.TrimSpace(in.PayloadJSON)
+	if payload == "" {
+		payload = "{}"
+	}
+	var plaza any
+	if in.UpdateRank {
+		plaza = now
+	}
 	q := `
 INSERT INTO note_shares (
   user_id, note_id, title, content_md, content_text, assets_json,
   author_name, author_avatar_url, status, render_status, render_attempts,
   ai_pass, ai_reason, ai_reviewed_at, view_count, allow_repost, schema_version, render_theme,
-  shared_at, created_at, updated_at, card_image_url, card_image_key
+  shared_at, created_at, updated_at, card_image_url, card_image_key,
+  note_type, payload_json, plaza_ranked_at, repost_count
 ) VALUES (
   ?, ?, ?, ?, ?, ?,
   ?, ?, ?, ?, 0,
   NULL, '', NULL, 0, 1, 1, 'qingyu_light',
-  ?, ?, ?, NULL, NULL
+  ?, ?, ?, NULL, NULL,
+  ?, ?, ?, 0
 )
 ON DUPLICATE KEY UPDATE
   title = VALUES(title),
@@ -143,13 +164,17 @@ ON DUPLICATE KEY UPDATE
   allow_repost = 1,
   schema_version = 1,
   render_theme = 'qingyu_light',
-  shared_at = VALUES(shared_at),
+  note_type = VALUES(note_type),
+  payload_json = VALUES(payload_json),
+  shared_at = IF(VALUES(plaza_ranked_at) IS NULL, shared_at, VALUES(shared_at)),
+  plaza_ranked_at = IF(VALUES(plaza_ranked_at) IS NULL, plaza_ranked_at, VALUES(plaza_ranked_at)),
   updated_at = VALUES(updated_at)`
 	_, err := s.DB.ExecContext(ctx, q,
 		in.UserID, noteID, title, in.ContentMD, in.ContentText, assets,
 		author, strings.TrimSpace(in.AuthorAvatarURL),
 		NoteShareStatusPending, NoteShareRenderReady, // 公开页 Markdown 直出，无需截图出图
 		now, now, now,
+		noteType, payload, plaza,
 	)
 	if err != nil {
 		return nil, err
@@ -162,7 +187,8 @@ func noteShareSelectCols() string {
 		card_image_url, card_image_key, author_name, author_avatar_url,
 		status, render_status, render_attempts, ai_pass, ai_reason, ai_reviewed_at,
 		view_count, allow_repost, schema_version, render_theme,
-		shared_at, created_at, updated_at`
+		shared_at, created_at, updated_at,
+		IFNULL(note_type, 1), IFNULL(payload_json, '{}'), plaza_ranked_at, IFNULL(repost_count, 0)`
 }
 
 func scanNoteShare(scanner interface {
@@ -176,6 +202,7 @@ func scanNoteShare(scanner interface {
 		&r.Status, &r.RenderStatus, &r.RenderAttempts, &r.AIPass, &r.AIReason, &r.AIReviewedAt,
 		&r.ViewCount, &allow, &r.SchemaVersion, &r.RenderTheme,
 		&r.SharedAt, &r.CreatedAt, &r.UpdatedAt,
+		&r.NoteType, &r.PayloadJSON, &r.PlazaRankedAt, &r.RepostCount,
 	)
 	if err != nil {
 		return nil, err
@@ -667,4 +694,116 @@ func (s *Store) ListAdminNoteShares(ctx context.Context, p AdminNoteShareListPar
 		out = append(out, *r)
 	}
 	return AdminNoteShareListResult{Rows: out, Total: total}, rows.Err()
+}
+
+const PlazaShareLimit = 100
+
+// ListPlazaShares 当前上架且已进入广场排序的最近 100 条。
+func (s *Store) ListPlazaShares(ctx context.Context, limit int) ([]NoteShareRow, error) {
+	if limit <= 0 || limit > PlazaShareLimit {
+		limit = PlazaShareLimit
+	}
+	q := `SELECT ` + noteShareSelectCols() + ` FROM note_shares
+WHERE status = ? AND plaza_ranked_at IS NOT NULL
+ORDER BY plaza_ranked_at DESC LIMIT ?`
+	rows, err := s.DB.QueryContext(ctx, q, NoteShareStatusApproved, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NoteShareRow
+	for rows.Next() {
+		r, err := scanNoteShare(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListUserNoteShareIDs(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT note_id FROM note_shares
+WHERE user_id = ? AND status <> ? AND plaza_ranked_at IS NOT NULL`, userID, NoteShareStatusTakenDown)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) TakeDownSharesForExpiredMembers(ctx context.Context, now time.Time) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `
+UPDATE note_shares ns
+LEFT JOIN subscriptions sub ON sub.user_id = ns.user_id
+SET ns.status = ?, ns.updated_at = ?
+WHERE ns.status <> ?
+  AND (
+    sub.user_id IS NULL
+    OR (sub.is_lifetime = 0 AND (sub.expires_at IS NULL OR DATE(sub.expires_at) < DATE(?)))
+  )`, NoteShareStatusTakenDown, now.UTC(), NoteShareStatusTakenDown, now.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) HasNoteShareRepost(ctx context.Context, userID, shareID int64) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM note_share_reposts WHERE user_id = ? AND share_id = ?`, userID, shareID).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) InsertNoteShareRepost(ctx context.Context, userID, shareID int64, createdNoteID string, now time.Time) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO note_share_reposts (user_id, share_id, created_note_id, created_at)
+VALUES (?, ?, ?, ?)`, userID, shareID, strings.TrimSpace(createdNoteID), now.UTC())
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE note_shares SET repost_count = repost_count + 1, updated_at = ? WHERE id = ?`, now.UTC(), shareID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type AdminShareStats struct {
+	TotalShares  int64
+	PlazaListed  int64
+	TotalReposts int64
+}
+
+func (s *Store) GetAdminShareStats(ctx context.Context) (AdminShareStats, error) {
+	var st AdminShareStats
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM note_shares`).Scan(&st.TotalShares); err != nil {
+		return st, err
+	}
+	if err := s.DB.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM (
+  SELECT id FROM note_shares
+  WHERE status = ? AND plaza_ranked_at IS NOT NULL
+  ORDER BY plaza_ranked_at DESC LIMIT 100
+) t`, NoteShareStatusApproved).Scan(&st.PlazaListed); err != nil {
+		return st, err
+	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM note_share_reposts`).Scan(&st.TotalReposts); err != nil {
+		return st, err
+	}
+	return st, nil
 }

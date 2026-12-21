@@ -17,6 +17,19 @@ func (s *Server) startShareWorkers() {
 	}
 	// 公开页改为 Markdown HTML 直出，不再跑 Chrome 长图 worker。
 	go s.loopShareAIReview()
+	go s.loopShareMembershipSweep()
+}
+
+func (s *Server) loopShareMembershipSweep() {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for range t.C {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if _, err := s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC()); err != nil {
+			log.Printf("share membership sweep: %v", err)
+		}
+		cancel()
+	}
 }
 
 func (s *Server) loopShareAIReview() {

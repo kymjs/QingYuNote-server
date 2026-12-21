@@ -27,11 +27,14 @@ const (
 )
 
 type createShareWire struct {
-	NoteID      string               `json:"note_id"`
-	Title       string               `json:"title"`
-	ContentMD   string               `json:"content_md"`
-	ContentText string               `json:"content_text"`
+	NoteID      string                 `json:"note_id"`
+	Title       string                 `json:"title"`
+	ContentMD   string                 `json:"content_md"`
+	ContentText string                 `json:"content_text"`
 	Assets      []store.NoteShareAsset `json:"assets"`
+	NoteType    int                    `json:"note_type"`
+	Payload     json.RawMessage        `json:"payload"`
+	SyncUpdate  bool                   `json:"sync_update"`
 }
 
 func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid int64) {
@@ -62,7 +65,15 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "payload_too_large"})
 		return
 	}
-	if len(req.Assets) > maxShareAssets {
+	imageAssets := 0
+	for _, a := range req.Assets {
+		lower := strings.ToLower(a.URL)
+		if strings.Contains(lower, ".wav") || strings.Contains(lower, ".mp3") || strings.Contains(lower, ".m4a") {
+			continue
+		}
+		imageAssets++
+	}
+	if imageAssets > maxShareAssets {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too_many_assets"})
 		return
 	}
@@ -82,14 +93,27 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		return
 	}
 	now := time.Now().UTC()
-	_, remaining, err := s.Store.TryConsumeShareQuota(ctx, uid, noteID, now, limit)
-	if errors.Is(err, store.ErrNoteShareQuota) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "share_quota_exceeded"})
-		return
-	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
-		return
+	remaining := 0
+	if req.SyncUpdate {
+		existing, gerr := s.Store.GetNoteShareByUserNote(ctx, uid, noteID)
+		if errors.Is(gerr, store.ErrNoteShareNotFound) || (existing != nil && existing.Status == store.NoteShareStatusTakenDown) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "share_not_found"})
+			return
+		}
+		if gerr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+			return
+		}
+	} else {
+		_, remaining, err = s.Store.TryConsumeShareQuota(ctx, uid, noteID, now, limit)
+		if errors.Is(err, store.ErrNoteShareQuota) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "share_quota_exceeded"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+			return
+		}
 	}
 
 	u, err := s.Store.GetUserByID(ctx, uid)
@@ -106,6 +130,14 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		avatar = strings.TrimSpace(u.AvatarURL.String)
 	}
 
+	payloadJSON := strings.TrimSpace(string(req.Payload))
+	if payloadJSON == "" || payloadJSON == "null" {
+		payloadJSON = "{}"
+	}
+	if len(payloadJSON) > maxShareContentBytes || len(contentText) > maxShareContentBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "payload_too_large"})
+		return
+	}
 	row, err := s.Store.UpsertNoteShare(ctx, store.UpsertNoteShareInput{
 		UserID:          uid,
 		NoteID:          noteID,
@@ -115,6 +147,9 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		AssetsJSON:      string(assetsJSON),
 		AuthorName:      author,
 		AuthorAvatarURL: avatar,
+		NoteType:        req.NoteType,
+		PayloadJSON:     payloadJSON,
+		UpdateRank:      !req.SyncUpdate,
 		Now:             now,
 	})
 	if err != nil {
@@ -150,9 +185,9 @@ func (s *Server) handleGetShareQuota(w http.ResponseWriter, r *http.Request, uid
 		rem = 0
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"limit":     limit,
+		"limit":      limit,
 		"used_today": used,
-		"remaining": rem,
+		"remaining":  rem,
 	})
 }
 
@@ -188,6 +223,9 @@ func (s *Server) handlePostShareAsset(w http.ResponseWriter, r *http.Request, ui
 		return
 	}
 	ct, ext := sniffImage(data)
+	if ct == "" {
+		ct, ext = sniffAudio(data)
+	}
 	if ct == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_image_type"})
 		return
@@ -227,6 +265,7 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	_, _ = s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC())
 	row, err := s.Store.GetNoteShareByUserNote(ctx, uid, noteID)
 	if errors.Is(err, store.ErrNoteShareNotFound) {
 		s.writeShareNotFound(w)
@@ -246,7 +285,7 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 				"user_id":           row.UserID,
 				"note_id":           row.NoteID,
 				"title":             row.Title,
-				"content_md":        row.ContentMD,
+				"content_md":        stripNoteStateBlock(row.ContentMD),
 				"assets":            assets,
 				"author_name":       row.AuthorName,
 				"author_avatar_url": row.AuthorAvatarURL,
@@ -315,12 +354,20 @@ func (s *Server) writeShareApprovedHTML(w http.ResponseWriter, row *store.NoteSh
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	page := sharerender.BuildPublicSharePageHTML(sharerender.PublicPageInput{
 		Title:           row.Title,
-		ContentMD:       row.ContentMD,
+		ContentMD:       stripNoteStateBlock(row.ContentMD),
 		AuthorName:      row.AuthorName,
 		AuthorAvatarURL: row.AuthorAvatarURL,
 		ViewCount:       viewCount,
 	})
 	_, _ = w.Write([]byte(page))
+}
+
+func stripNoteStateBlock(md string) string {
+	const marker = "<!-- NOTE_STATE"
+	if i := strings.LastIndex(md, marker); i >= 0 {
+		return strings.TrimRight(md[:i], "\r\n")
+	}
+	return md
 }
 
 func stripMDRough(md string) string {
