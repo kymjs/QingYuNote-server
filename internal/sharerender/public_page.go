@@ -70,37 +70,11 @@ func shareOGMeta(title, description, imageURL, pageURL string) string {
 	return b.String()
 }
 
-// BuildPublicSharePageHTML 轻羽浅色阅读壳 + Markdown 正文（响应式，非截图卡片）。
-func BuildPublicSharePageHTML(in PublicPageInput) string {
-	qr := "data:image/png;base64," + base64.StdEncoding.EncodeToString(websiteQRCodePNG)
-	title := html.EscapeString(strings.TrimSpace(in.Title))
-	if title == "" {
-		title = "无标题"
-	}
-	author := html.EscapeString(strings.TrimSpace(in.AuthorName))
-	if author == "" {
-		author = "轻羽云笔记用户"
-	}
-	avatar := strings.TrimSpace(in.AuthorAvatarURL)
-	avatarHTML := `<div class="avatar placeholder"></div>`
-	if avatar != "" && (strings.HasPrefix(avatar, "http://") || strings.HasPrefix(avatar, "https://") || strings.HasPrefix(avatar, "data:")) {
-		avatarHTML = fmt.Sprintf(`<img class="avatar" src="%s" alt=""/>`, html.EscapeString(avatar))
-	}
-	descSrc := strings.TrimSpace(in.ContentText)
-	if descSrc == "" {
-		descSrc = in.ContentMD
-	}
-	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
-	thumb := wechatThumbImg(in.ImageURL)
-	body := markdownToHTML(in.ContentMD)
-	return fmt.Sprintf(`<!DOCTYPE html>
-<html lang="zh-Hans">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>%s · 轻羽云笔记</title>
-%s<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<style>
+const publicShareOfficialURL = "https://note.kymjs.com"
+const publicShareDownloadLabel = "下载轻羽云笔记"
+const publicShareMobileDownloadLabel = "点击下载"
+
+const publicSharePageCSS = `
   html,body{margin:0;padding:0;background:#FAF6EE;}
   body{font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;color:#333;}
   .wrap{max-width:760px;margin:0 auto;padding:20px 14px 48px;box-sizing:border-box;}
@@ -131,40 +105,236 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
   .md code.math-inline{background:#EEF3EA;}
   .md pre code{padding:0;background:transparent;}
   .md blockquote{margin:0.6em 0;padding-left:12px;border-left:3px solid rgba(170,170,170,0.5);color:#666;}
-  .md img{max-width:100%%;height:auto;border-radius:8px;display:block;margin:10px 0;}
+  .md img{max-width:100%;height:auto;border-radius:8px;display:block;margin:10px 0;}
   .md hr{border:none;border-top:1px solid rgba(170,170,170,0.33);margin:16px 0;}
   .md .mermaid{background:#fff;border-radius:8px;padding:8px;margin:12px 0;}
   .md a{color:#2F6FED;text-decoration:none;}
   .md .table-wrap{overflow:auto;margin:12px 0;}
-  .md table{border-collapse:collapse;width:100%%;font-size:14px;}
+  .md table{border-collapse:collapse;width:100%;font-size:14px;}
   .md th,.md td{border:1px solid rgba(170,170,170,0.45);padding:8px 10px;text-align:left;}
   .md th{background:rgba(255,255,255,0.55);}
   .footer{display:flex;align-items:center;gap:12px;margin-top:22px;padding-top:14px;border-top:1px solid rgba(170,170,170,0.33);}
   .footer .slogan{flex:1;font-size:12px;color:#888;line-height:1.4;}
   .footer img.qr{width:72px;height:72px;flex:none;}
+  .footer .dl-btn,.desk-dl .desk-dl-btn{
+    display:inline-flex;align-items:center;justify-content:center;
+    box-sizing:border-box;min-height:36px;padding:8px 12px;
+    border-radius:8px;background:#4A7C59;color:#fff;font-size:13px;
+    line-height:1.3;text-decoration:none;text-align:center;white-space:nowrap;
+  }
+  .footer .dl-btn{display:none;flex:none;}
+  .desk-dl{
+    display:none;position:fixed;top:28px;right:28px;z-index:20;
+    width:136px;flex-direction:column;align-items:center;gap:10px;
+    padding:12px 10px 10px;background:rgba(255,255,255,0.78);
+    border:1px solid rgba(170,170,170,0.33);border-radius:12px;
+    box-shadow:0 8px 24px rgba(40,80,40,0.08);
+  }
+  .desk-dl img.qr{width:112px;height:112px;display:block;}
+  .desk-dl .desk-dl-btn{width:100%;font-size:12px;padding:8px 6px;white-space:normal;}
+  @media (min-width:1100px){
+    html:not(.is-phone) .desk-dl{display:flex;}
+  }
   @media (max-width:768px){
     html,body{background:linear-gradient(135deg,#FAF6EE,#D8E4CC);}
-    .wrap{max-width:none;width:100%%;margin:0;padding:0;}
-    .card{width:100%%;min-height:100vh;min-height:100dvh;border-radius:0;}
+    .wrap{max-width:none;width:100%;margin:0;padding:0;}
+    .card{width:100%;min-height:100vh;min-height:100dvh;border-radius:0;}
+    html:not(.is-pc) .footer img.qr{display:none;}
+    html:not(.is-pc) .footer .dl-btn{display:inline-flex;}
+    html:not(.is-pc) .footer{cursor:pointer;}
+    .desk-dl{display:none !important;}
   }
-</style>
+  html.is-phone .footer img.qr{display:none;}
+  html.is-phone .footer .dl-btn{display:inline-flex;}
+  html.is-phone .footer{cursor:pointer;}
+  html.is-phone .desk-dl{display:none !important;}
+  html.is-pc .footer .dl-btn{display:none;}
+  html.is-pc .footer img.qr{display:block;}
+`
+
+const publicShareDownloadScript = `<script>
+(function () {
+  var OFFICIAL_URL = 'https://note.kymjs.com';
+  var APPSTORE_URL = 'https://apps.apple.com/cn/app/paste-limitless-clipboard/id6764479359';
+  var HARMONY_URL = 'https://appgallery.huawei.com/app/detail?id=com.kymjs.note';
+  var ANDROID_JSON_URL = 'https://cdn.kymjs.com:8843/note/android.json';
+  var ANDROID_CDN_PREFIX = 'https://cdn.kymjs.com:8843/note/qingyu_note-v';
+  var ANDROID_FALLBACK_URL = 'https://cdn.kymjs.com:8843/note/qingyu_note-v1.1.14.apk';
+  var ANDROID_VIVO_URL = 'https://detail-browser.vivo.com.cn/v115/index.html?appId=4615351&resource=301&source=2';
+  var ANDROID_MARKET_URL = 'market://details?id=com.kymjs.note';
+  var ANDROID_WECHAT_URL = 'https://sj.qq.com/appdetail/com.kymjs.note';
+  var cachedCdnUrl = null;
+  var cdnUrlPromise = null;
+
+  function getUaString() {
+    var n = window.navigator || {};
+    return [n.userAgent, n.appVersion, n.vendor].filter(Boolean).join(' ');
+  }
+
+  function isWeChatBrowser() {
+    var ua = getUaString().toLowerCase();
+    if (ua.indexOf('micromessenger') !== -1) return true;
+    if (ua.indexOf('wechat') !== -1) return true;
+    if (ua.indexOf('wxwork') !== -1) return true;
+    if (typeof window.WeixinJSBridge !== 'undefined') return true;
+    if (window.__wxjs_environment) return true;
+    return false;
+  }
+
+  function isPhoneClient() {
+    var ua = getUaString();
+    if (/iPhone|iPod|iPad|Android|HarmonyOS|OpenHarmony|ArkWeb/i.test(ua)) return true;
+    if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1) return true;
+    return !!(window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
+  }
+
+  function applyClientClass() {
+    var root = document.documentElement;
+    if (isPhoneClient()) {
+      root.classList.add('is-phone');
+      root.classList.remove('is-pc');
+    } else {
+      root.classList.add('is-pc');
+      root.classList.remove('is-phone');
+    }
+  }
+
+  function buildCdnUrlFromRelease(latestRelease) {
+    if (!latestRelease || typeof latestRelease !== 'string') return null;
+    var version = latestRelease.replace(/^v/i, '').trim();
+    if (!version) return null;
+    return ANDROID_CDN_PREFIX + version + '.apk';
+  }
+
+  function fetchLatestCdnUrl() {
+    if (cachedCdnUrl) return Promise.resolve(cachedCdnUrl);
+    if (cdnUrlPromise) return cdnUrlPromise;
+    cdnUrlPromise = fetch(ANDROID_JSON_URL, { cache: 'no-cache' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('android.json http ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var url = buildCdnUrlFromRelease(data && data.latestRelease);
+        if (!url) throw new Error('android.json missing latestRelease');
+        cachedCdnUrl = url;
+        return cachedCdnUrl;
+      })
+      .catch(function () {
+        cachedCdnUrl = ANDROID_FALLBACK_URL;
+        return cachedCdnUrl;
+      });
+    return cdnUrlPromise;
+  }
+
+  function resolveAndroidDownloadUrl(cdnUrl) {
+    var ua = getUaString();
+    var uaLower = ua.toLowerCase();
+    var isAndroid = uaLower.indexOf('android') !== -1;
+    var isVivo = uaLower.indexOf('vivo') !== -1;
+    if (isWeChatBrowser()) return ANDROID_WECHAT_URL;
+    if (isVivo) return ANDROID_VIVO_URL;
+    if (isAndroid) return ANDROID_MARKET_URL;
+    return cdnUrl || ANDROID_FALLBACK_URL;
+  }
+
+  function goMobileDownload() {
+    var uaLower = getUaString().toLowerCase();
+    if (/harmonyos|openharmony|arkweb/.test(uaLower)) {
+      window.location.href = HARMONY_URL;
+      return;
+    }
+    if (uaLower.indexOf('android') !== -1) {
+      fetchLatestCdnUrl().then(function (cdnUrl) {
+        window.location.href = resolveAndroidDownloadUrl(cdnUrl);
+      });
+      return;
+    }
+    if (/iphone|ipad|ipod|macintosh|mac os x/.test(uaLower)) {
+      window.location.href = APPSTORE_URL;
+      return;
+    }
+    window.location.href = OFFICIAL_URL;
+  }
+
+  applyClientClass();
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(max-width: 768px)');
+    if (mq.addEventListener) mq.addEventListener('change', applyClientClass);
+    else if (mq.addListener) mq.addListener(applyClientClass);
+  }
+  window.addEventListener('resize', applyClientClass);
+
+  if (/android/i.test(getUaString())) {
+    fetchLatestCdnUrl();
+    document.addEventListener('WeixinJSBridgeReady', fetchLatestCdnUrl, false);
+  }
+
+  var footer = document.getElementById('share-footer');
+  if (footer) {
+    footer.addEventListener('click', function (e) {
+      if (!isPhoneClient()) return;
+      e.preventDefault();
+      goMobileDownload();
+    });
+  }
+})();
+</script>`
+
+// BuildPublicSharePageHTML 轻羽浅色阅读壳 + Markdown 正文（响应式，非截图卡片）。
+func BuildPublicSharePageHTML(in PublicPageInput) string {
+	qr := "data:image/png;base64," + base64.StdEncoding.EncodeToString(websiteQRCodePNG)
+	title := html.EscapeString(strings.TrimSpace(in.Title))
+	if title == "" {
+		title = "无标题"
+	}
+	author := html.EscapeString(strings.TrimSpace(in.AuthorName))
+	if author == "" {
+		author = "轻羽云笔记用户"
+	}
+	avatar := strings.TrimSpace(in.AuthorAvatarURL)
+	avatarHTML := `<div class="avatar placeholder"></div>`
+	if avatar != "" && (strings.HasPrefix(avatar, "http://") || strings.HasPrefix(avatar, "https://") || strings.HasPrefix(avatar, "data:")) {
+		avatarHTML = fmt.Sprintf(`<img class="avatar" src="%s" alt=""/>`, html.EscapeString(avatar))
+	}
+	descSrc := strings.TrimSpace(in.ContentText)
+	if descSrc == "" {
+		descSrc = in.ContentMD
+	}
+	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
+	thumb := wechatThumbImg(in.ImageURL)
+	body := markdownToHTML(in.ContentMD)
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>%s · 轻羽云笔记</title>
+%s<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>%s</style>
 </head>
 <body>
 %s
+<aside class="desk-dl" aria-label="下载轻羽云笔记">
+  <img class="qr" src="%s" alt="轻羽云笔记官网二维码"/>
+  <a class="desk-dl-btn" href="%s">%s</a>
+</aside>
 <div class="wrap"><div class="card"><div class="frame"><div class="frame-inner">
   <div class="head">%s<div class="author">%s</div></div>
   <div class="views">阅读 %d 次</div>
   <h1 class="title">%s</h1>
   <div class="md">%s</div>
-  <div class="footer">
+  <div class="footer" id="share-footer">
     <img class="qr" src="%s" alt="qr"/>
+    <a class="dl-btn" id="share-dl-btn" href="%s">%s</a>
     <div class="slogan">%s</div>
   </div>
 </div></div></div></div>
 <script>
   try { mermaid.initialize({ startOnLoad: true, theme: "neutral" }); } catch (e) {}
 </script>
-</body></html>`, title, og, thumb, avatarHTML, author, in.ViewCount, title, body, qr, html.EscapeString(slogan))
+%s
+</body></html>`, title, og, publicSharePageCSS, thumb, qr, publicShareOfficialURL, publicShareDownloadLabel, avatarHTML, author, in.ViewCount, title, body, qr, publicShareOfficialURL, publicShareMobileDownloadLabel, html.EscapeString(slogan), publicShareDownloadScript)
 }
 
 func wechatThumbImg(imageURL string) string {

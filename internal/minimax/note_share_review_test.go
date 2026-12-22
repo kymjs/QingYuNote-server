@@ -1,6 +1,25 @@
 package minimax
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestNoteShareReviewSystemPromptCoversRequiredCategories(t *testing.T) {
+	required := []string{
+		"涉政违规",
+		"涉黄低俗",
+		"辱骂攻击",
+		"违法信息",
+		"存疑时，从严判定为不通过",
+		"谐音",
+	}
+	for _, want := range required {
+		if !strings.Contains(noteShareReviewSystemPrompt, want) {
+			t.Fatalf("prompt missing %q", want)
+		}
+	}
+}
 
 func TestParseNoteShareVerdict(t *testing.T) {
 	v, err := ParseNoteShareVerdict(`{"pass":true,"reason":""}`)

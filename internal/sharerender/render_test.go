@@ -64,6 +64,35 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	if !strings.Contains(html, `.card{width:100%;min-height:100vh;min-height:100dvh;border-radius:0;}`) {
 		t.Fatal("expected mobile card to fill the screen")
 	}
+	for _, want := range []string{
+		`id="share-footer"`,
+		`class="dl-btn"`,
+		`class="desk-dl"`,
+		`class="desk-dl-btn"`,
+		publicShareDownloadLabel,
+		publicShareMobileDownloadLabel,
+		publicShareOfficialURL,
+		"https://appgallery.huawei.com/app/detail?id=com.kymjs.note",
+		"https://apps.apple.com/cn/app/paste-limitless-clipboard/id6764479359",
+		"https://cdn.kymjs.com:8843/note/android.json",
+		"https://sj.qq.com/appdetail/com.kymjs.note",
+		"market://details?id=com.kymjs.note",
+		"https://detail-browser.vivo.com.cn/v115/index.html?appId=4615351&resource=301&source=2",
+		"data:image/png;base64,",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in public html", want)
+		}
+	}
+	if strings.Count(html, "data:image/png;base64,") < 2 {
+		t.Fatal("expected footer QR and desktop corner QR")
+	}
+	if !strings.Contains(html, `id="share-dl-btn" href="https://note.kymjs.com">点击下载</a>`) {
+		t.Fatal("expected mobile download button text 点击下载")
+	}
+	if !strings.Contains(html, `class="desk-dl-btn" href="https://note.kymjs.com">下载轻羽云笔记</a>`) {
+		t.Fatal("expected desktop download button text 下载轻羽云笔记")
+	}
 }
 
 func TestBuildPendingSharePageHTMLIncludesOG(t *testing.T) {
