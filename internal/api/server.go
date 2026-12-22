@@ -98,6 +98,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/me/shares/quota", s.auth(s.handleGetShareQuota))
 	mux.HandleFunc("POST /api/v1/me/shares/assets", s.auth(s.handlePostShareAsset))
 	mux.HandleFunc("GET /api/v1/me/shares", s.auth(s.handleListMyShares))
+	mux.HandleFunc("GET /api/v1/me/shares/{noteId}", s.auth(s.handleGetMyShare))
 	mux.HandleFunc("POST /api/v1/me/shares/unpublish", s.auth(s.handleUnpublishShare))
 	mux.HandleFunc("GET /api/v1/plaza/shares", s.auth(s.handlePlazaListShares))
 	mux.HandleFunc("GET /api/v1/plaza/shares/{userId}/{noteId}", s.auth(s.handlePlazaShareDetail))

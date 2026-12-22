@@ -210,6 +210,34 @@ func (s *Server) handleListMyShares(w http.ResponseWriter, r *http.Request, uid 
 	writeJSON(w, http.StatusOK, map[string]any{"note_ids": ids})
 }
 
+func (s *Server) handleGetMyShare(w http.ResponseWriter, r *http.Request, uid int64) {
+	if r.Method != http.MethodGet {
+		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	noteID := strings.TrimSpace(r.PathValue("noteId"))
+	if noteID == "" || len(noteID) > 64 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_note"})
+		return
+	}
+	row, err := s.Store.GetNoteShareByUserNote(r.Context(), uid, noteID)
+	if errors.Is(err, store.ErrNoteShareNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"note_id":      row.NoteID,
+		"status":       row.Status,
+		"ai_reason":    row.AIReason,
+		"share_url":    s.sharePageURL(uid, noteID),
+		"allow_repost": row.AllowRepost,
+	})
+}
+
 func (s *Server) handleUnpublishShare(w http.ResponseWriter, r *http.Request, uid int64) {
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
