@@ -28,10 +28,13 @@ func TestBuildCardHTMLContainsQingyuLightAndQR(t *testing.T) {
 
 func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	html := BuildPublicSharePageHTML(PublicPageInput{
-		Title:     "公开标题",
-		ContentMD: "## 小节\n\n你好 **世界**\n\n```mermaid\ngraph TD; A-->B\n```\n",
-		AuthorName: "作者甲",
-		ViewCount:  12,
+		Title:       "公开标题",
+		ContentMD:   "## 小节\n\n你好 **世界**\n\n```mermaid\ngraph TD; A-->B\n```\n",
+		ContentText: "你好 世界 这是一段用于微信卡片的描述正文超过三十个字",
+		AuthorName:  "作者甲",
+		ViewCount:   12,
+		ImageURL:    "https://cdn.example.com/note.jpg",
+		PageURL:     "https://note.kymjs.com/share/1/abc",
 	})
 	for _, want := range []string{
 		"公开标题",
@@ -41,6 +44,10 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 		"mermaid",
 		"FAF6EE",
 		slogan,
+		`property="og:title" content="公开标题"`,
+		`property="og:image" content="https://cdn.example.com/note.jpg"`,
+		`property="og:url" content="https://note.kymjs.com/share/1/abc"`,
+		"你好 世界 这是一段用于微信卡片的描述正文",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("missing %q in public html", want)
@@ -48,6 +55,42 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	}
 	if !strings.Contains(html, `class="md"`) {
 		t.Fatal("expected markdown body container")
+	}
+}
+
+func TestBuildPendingSharePageHTMLIncludesOG(t *testing.T) {
+	html := BuildPendingSharePageHTML(PublicPageInput{
+		Title:       "待审标题",
+		ContentText: "审核前也能被微信抓到前三十个字左右的纯文本描述内容",
+		ImageURL:    "https://noteapi.kymjs.com/api/v1/public/share-assets/icon_shared_app.jpg",
+		PageURL:     "https://note.kymjs.com/share/2/xyz",
+	})
+	for _, want := range []string{
+		`property="og:title" content="待审标题"`,
+		`property="og:image" content="https://noteapi.kymjs.com/api/v1/public/share-assets/icon_shared_app.jpg"`,
+		"审核前也能被微信抓到前三十个字左右的纯文本",
+		"内容审核中",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in pending html", want)
+		}
+	}
+}
+
+func TestOGDescriptionTrimsTo30Runes(t *testing.T) {
+	got := OGDescription("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", 30)
+	if got != "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十" {
+		t.Fatalf("got %q", got)
+	}
+	got = OGDescription("短文", 30)
+	if got != "短文" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestIconSharedAppEmbedded(t *testing.T) {
+	if len(IconSharedAppJPG) < 1000 {
+		t.Fatalf("expected embedded icon_shared_app.jpg, got %d bytes", len(IconSharedAppJPG))
 	}
 }
 

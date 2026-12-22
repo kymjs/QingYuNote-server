@@ -5,20 +5,66 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"unicode/utf8"
 )
 
 // PublicPageInput 公开分享页（Markdown HTML 直出）。
 type PublicPageInput struct {
 	Title           string
 	ContentMD       string
+	ContentText     string
 	AuthorName      string
 	AuthorAvatarURL string
 	ViewCount       int64
+	ImageURL        string
+	PageURL         string
+}
+
+// OGDescription 去掉 Markdown 后取前 n 个字符，供微信等链接卡片使用。
+func OGDescription(plain string, n int) string {
+	if n <= 0 {
+		n = 30
+	}
+	s := strings.Join(strings.Fields(strings.TrimSpace(plain)), " ")
+	if s == "" {
+		return "轻羽云笔记分享"
+	}
+	r := []rune(s)
+	if utf8.RuneCountInString(s) > n {
+		s = string(r[:n])
+	}
+	return s
 }
 
 // MarkdownToHTML 导出 Markdown→HTML（安全 escape + mermaid/code fence）。
 func MarkdownToHTML(md string) string {
 	return markdownToHTML(md)
+}
+
+func shareOGMeta(title, description, imageURL, pageURL string) string {
+	t := html.EscapeString(strings.TrimSpace(title))
+	if t == "" {
+		t = "无标题"
+	}
+	d := html.EscapeString(OGDescription(description, 30))
+	img := html.EscapeString(strings.TrimSpace(imageURL))
+	url := html.EscapeString(strings.TrimSpace(pageURL))
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf(`<meta property="og:type" content="article"/>`+"\n"))
+	b.WriteString(fmt.Sprintf(`<meta property="og:title" content="%s"/>`+"\n", t))
+	b.WriteString(fmt.Sprintf(`<meta property="og:description" content="%s"/>`+"\n", d))
+	b.WriteString(fmt.Sprintf(`<meta name="description" content="%s"/>`+"\n", d))
+	if img != "" {
+		b.WriteString(fmt.Sprintf(`<meta property="og:image" content="%s"/>`+"\n", img))
+		b.WriteString(fmt.Sprintf(`<meta name="twitter:card" content="summary_large_image"/>`+"\n"))
+		b.WriteString(fmt.Sprintf(`<meta name="twitter:image" content="%s"/>`+"\n", img))
+	}
+	if url != "" {
+		b.WriteString(fmt.Sprintf(`<meta property="og:url" content="%s"/>`+"\n", url))
+	}
+	b.WriteString(fmt.Sprintf(`<meta name="twitter:title" content="%s"/>`+"\n", t))
+	b.WriteString(fmt.Sprintf(`<meta name="twitter:description" content="%s"/>`+"\n", d))
+	return b.String()
 }
 
 // BuildPublicSharePageHTML 轻羽浅色阅读壳 + Markdown 正文（响应式，非截图卡片）。
@@ -37,6 +83,11 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 	if avatar != "" && (strings.HasPrefix(avatar, "http://") || strings.HasPrefix(avatar, "https://") || strings.HasPrefix(avatar, "data:")) {
 		avatarHTML = fmt.Sprintf(`<img class="avatar" src="%s" alt=""/>`, html.EscapeString(avatar))
 	}
+	descSrc := strings.TrimSpace(in.ContentText)
+	if descSrc == "" {
+		descSrc = in.ContentMD
+	}
+	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
 	body := markdownToHTML(in.ContentMD)
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-Hans">
@@ -44,7 +95,7 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>%s · 轻羽云笔记</title>
-<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+%s<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 <style>
   html,body{margin:0;padding:0;background:#FAF6EE;}
   body{font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;color:#333;}
@@ -103,5 +154,20 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 <script>
   try { mermaid.initialize({ startOnLoad: true, theme: "neutral" }); } catch (e) {}
 </script>
-</body></html>`, title, avatarHTML, author, in.ViewCount, title, body, qr, html.EscapeString(slogan))
+</body></html>`, title, og, avatarHTML, author, in.ViewCount, title, body, qr, html.EscapeString(slogan))
+}
+
+// BuildPendingSharePageHTML 审核中页：正文不可见，但 OG 卡片字段与正式页一致，便于微信抓取。
+func BuildPendingSharePageHTML(in PublicPageInput) string {
+	title := html.EscapeString(strings.TrimSpace(in.Title))
+	if title == "" {
+		title = "无标题"
+	}
+	descSrc := strings.TrimSpace(in.ContentText)
+	if descSrc == "" {
+		descSrc = in.ContentMD
+	}
+	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
+	return fmt.Sprintf(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>%s · 审核中</title>
+%s</head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666;background:#FAF6EE"><h1 style="font-size:20px;color:#333">内容审核中</h1><p>通过后将在此展示笔记分享</p></body></html>`, title, og)
 }

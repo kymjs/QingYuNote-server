@@ -22,8 +22,11 @@ import (
 
 const (
 	maxShareContentBytes = 512 << 10
-	maxShareAssetBytes   = 5 << 20
-	maxShareAssets       = 30
+	// create-share JSON 含 content_md + payload.raw_md 两份正文，体积极限需覆盖两者及元数据。
+	maxShareRequestBodyBytes = maxShareContentBytes*2 + 256<<10
+	maxShareAssetBytes       = 5 << 20
+	maxShareAssets           = 30
+	shareDefaultIconPath     = "/api/v1/public/share-assets/icon_shared_app.jpg"
 )
 
 type createShareWire struct {
@@ -45,9 +48,13 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 	if !s.requireActiveMembership(w, r, uid) {
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxShareContentBytes+64<<10))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxShareRequestBodyBytes+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_body"})
+		return
+	}
+	if len(body) > maxShareRequestBodyBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "payload_too_large"})
 		return
 	}
 	var req createShareWire
@@ -77,7 +84,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too_many_assets"})
 		return
 	}
-	contentText := strings.TrimSpace(req.ContentText)
+	contentText := stripMDRough(strings.TrimSpace(req.ContentText))
 	if contentText == "" {
 		contentText = stripMDRough(contentMD)
 	}
@@ -94,15 +101,27 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 	}
 	now := time.Now().UTC()
 	remaining := 0
+	existing, gerr := s.Store.GetNoteShareByUserNote(ctx, uid, noteID)
+	if gerr != nil && !errors.Is(gerr, store.ErrNoteShareNotFound) {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		return
+	}
+	hasLiveShare := existing != nil && existing.Status != store.NoteShareStatusTakenDown
 	if req.SyncUpdate {
-		existing, gerr := s.Store.GetNoteShareByUserNote(ctx, uid, noteID)
-		if errors.Is(gerr, store.ErrNoteShareNotFound) || (existing != nil && existing.Status == store.NoteShareStatusTakenDown) {
+		if !hasLiveShare {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "share_not_found"})
 			return
 		}
-		if gerr != nil {
+	} else if hasLiveShare {
+		// 已存在有效分享：再次分享只覆盖快照，不额外占当日额度。
+		used, uerr := s.Store.CountShareQuotaUsedOnDay(ctx, uid, now)
+		if uerr != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 			return
+		}
+		remaining = limit - used
+		if remaining < 0 {
+			remaining = 0
 		}
 	} else {
 		_, remaining, err = s.Store.TryConsumeShareQuota(ctx, uid, noteID, now, limit)
@@ -308,11 +327,26 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_ready"})
 			return
 		}
-		s.writeSharePendingHTML(w)
+		s.writeSharePendingHTML(w, row)
 		return
 	default:
 		s.writeShareNotFound(w)
 	}
+}
+
+func (s *Server) handlePublicShareDefaultIcon(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(sharerender.IconSharedAppJPG)))
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	_, _ = w.Write(sharerender.IconSharedAppJPG)
 }
 
 func parseSharePath(userIDRaw, noteIDRaw string) (int64, string, bool) {
@@ -343,23 +377,94 @@ func (s *Server) writeShareNotFound(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>未找到</title></head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666"><p>分享不存在或已下架</p></body></html>`))
 }
 
-func (s *Server) writeSharePendingHTML(w http.ResponseWriter) {
+func (s *Server) writeSharePendingHTML(w http.ResponseWriter, row *store.NoteShareRow) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>审核中</title></head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666;background:#FAF6EE"><h1 style="font-size:20px;color:#333">内容审核中</h1><p>通过后将在此展示笔记分享</p></body></html>`))
+	page := sharerender.BuildPendingSharePageHTML(s.sharePageInput(row, 0))
+	_, _ = w.Write([]byte(page))
 }
 
 func (s *Server) writeShareApprovedHTML(w http.ResponseWriter, row *store.NoteShareRow, viewCount int64) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	page := sharerender.BuildPublicSharePageHTML(sharerender.PublicPageInput{
+	page := sharerender.BuildPublicSharePageHTML(s.sharePageInput(row, viewCount))
+	_, _ = w.Write([]byte(page))
+}
+
+func (s *Server) sharePageInput(row *store.NoteShareRow, viewCount int64) sharerender.PublicPageInput {
+	return sharerender.PublicPageInput{
 		Title:           row.Title,
 		ContentMD:       stripNoteStateBlock(row.ContentMD),
+		ContentText:     stripMDRough(row.ContentText),
 		AuthorName:      row.AuthorName,
 		AuthorAvatarURL: row.AuthorAvatarURL,
 		ViewCount:       viewCount,
-	})
-	_, _ = w.Write([]byte(page))
+		ImageURL:        s.shareCardImageURL(row),
+		PageURL:         s.sharePageURL(row.UserID, row.NoteID),
+	}
+}
+
+func (s *Server) shareDefaultIconURL() string {
+	base := strings.TrimRight(strings.TrimSpace(s.Cfg.PublicBaseURL), "/")
+	if base == "" {
+		base = "https://noteapi.kymjs.com"
+	}
+	return base + shareDefaultIconPath
+}
+
+// shareCardImageURL 微信卡片图：优先笔记首图，否则默认应用图标。
+func (s *Server) shareCardImageURL(row *store.NoteShareRow) string {
+	assets, _ := row.Assets()
+	for _, a := range assets {
+		u := strings.TrimSpace(a.URL)
+		if shareAssetLooksLikeImage(u) {
+			return u
+		}
+	}
+	md := stripNoteStateBlock(row.ContentMD)
+	if u := firstMarkdownImageURL(md); u != "" {
+		return u
+	}
+	return s.shareDefaultIconURL()
+}
+
+func shareAssetLooksLikeImage(url string) bool {
+	u := strings.ToLower(strings.TrimSpace(url))
+	if u == "" {
+		return false
+	}
+	if strings.Contains(u, ".wav") || strings.Contains(u, ".mp3") || strings.Contains(u, ".m4a") || strings.Contains(u, ".aac") {
+		return false
+	}
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "data:image/") {
+		return true
+	}
+	return false
+}
+
+func firstMarkdownImageURL(md string) string {
+	const marker = "]("
+	for {
+		i := strings.Index(md, "![")
+		if i < 0 {
+			return ""
+		}
+		rest := md[i:]
+		j := strings.Index(rest, marker)
+		if j < 0 {
+			return ""
+		}
+		rest = rest[j+len(marker):]
+		k := strings.IndexByte(rest, ')')
+		if k < 0 {
+			return ""
+		}
+		u := strings.TrimSpace(rest[:k])
+		if shareAssetLooksLikeImage(u) {
+			return u
+		}
+		md = rest[k+1:]
+	}
 }
 
 func stripNoteStateBlock(md string) string {

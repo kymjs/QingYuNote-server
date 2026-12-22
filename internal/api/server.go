@@ -69,6 +69,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/referral/history", s.handleReferralHistory)
 	mux.HandleFunc("POST /api/v1/vip-page/view", s.handleVipPageView)
 	mux.HandleFunc("GET /api/v1/public/shares/{userId}/{noteId}", s.handlePublicShare)
+	mux.HandleFunc("GET /api/v1/public/share-assets/icon_shared_app.jpg", s.handlePublicShareDefaultIcon)
+	mux.HandleFunc("HEAD /api/v1/public/share-assets/icon_shared_app.jpg", s.handlePublicShareDefaultIcon)
 	mux.HandleFunc("POST /api/v1/feedback", s.handleSubmitFeedback)
 	mux.HandleFunc("POST /api/v1/feedback/reply", s.handleCreateFeedbackReply)
 	mux.HandleFunc("GET /api/v1/me/feedback-reply", s.auth(s.handleGetMyFeedbackReply))
