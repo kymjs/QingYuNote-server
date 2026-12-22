@@ -119,20 +119,8 @@ func ReviewNoteShare(ctx context.Context, baseURL, apiKey, model, plainText stri
 // ParseNoteShareVerdict 解析模型 JSON。
 func ParseNoteShareVerdict(text string) (NoteShareVerdict, error) {
 	var zero NoteShareVerdict
-	s := strings.TrimSpace(text)
-	s = strings.TrimPrefix(s, "```json")
-	s = strings.TrimPrefix(s, "```")
-	s = strings.TrimSuffix(s, "```")
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "{") {
-		m := jsonObjectRe.FindString(s)
-		if m == "" {
-			return zero, fmt.Errorf("no_json")
-		}
-		s = m
-	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+	raw, err := extractLastJSONObject(text)
+	if err != nil {
 		return zero, err
 	}
 	v := NoteShareVerdict{
@@ -143,4 +131,32 @@ func ParseNoteShareVerdict(text string) (NoteShareVerdict, error) {
 		v.Reason = ""
 	}
 	return v, nil
+}
+
+// extractLastJSONObject 从模型输出中取最后一个可解析 JSON 对象。
+// MiniMax 常在 <think> 里写出示例 {"pass":true}，贪婪匹配会把示例和正文拼在一起导致解析失败。
+func extractLastJSONObject(text string) (map[string]any, error) {
+	s := strings.TrimSpace(text)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	s = strings.TrimSpace(s)
+	var last map[string]any
+	found := false
+	for i := 0; i < len(s); i++ {
+		if s[i] != '{' {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(s[i:]))
+		var raw map[string]any
+		if err := dec.Decode(&raw); err != nil {
+			continue
+		}
+		last = raw
+		found = true
+	}
+	if !found {
+		return nil, fmt.Errorf("no_json")
+	}
+	return last, nil
 }

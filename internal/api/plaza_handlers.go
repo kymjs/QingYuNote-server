@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kymjs/noteapi/internal/store"
 )
@@ -42,9 +45,9 @@ func plazaListItem(row store.NoteShareRow) map[string]any {
 			}
 		}
 	}
-	excerpt := strings.TrimSpace(row.ContentText)
+	excerpt := clipPlazaExcerpt(row.ContentText)
 	if excerpt == "" {
-		excerpt = stripMDRough(row.ContentMD)
+		excerpt = clipPlazaExcerpt(stripMDRough(row.ContentMD))
 	}
 	ranked := row.SharedAt
 	if row.PlazaRankedAt.Valid {
@@ -96,23 +99,98 @@ func (s *Server) plazaDetailPayload(row *store.NoteShareRow, uid int64, reposted
 	}
 }
 
-func (s *Server) handlePlazaListShares(w http.ResponseWriter, r *http.Request, uid int64) {
-	if r.Method != http.MethodGet {
-		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
+const plazaListExcerptRunes = 240
+const plazaListCacheTick = 8 * time.Second
+
+func clipPlazaExcerpt(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= plazaListExcerptRunes {
+		return s
+	}
+	return string([]rune(s)[:plazaListExcerptRunes])
+}
+
+func (s *Server) startPlazaListCache() {
+	if s == nil {
 		return
 	}
-	ctx := r.Context()
-	_, _ = s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC())
+	go s.refreshPlazaListCache()
+	go s.loopPlazaListCache()
+}
+
+func (s *Server) loopPlazaListCache() {
+	t := time.NewTicker(plazaListCacheTick)
+	defer t.Stop()
+	for range t.C {
+		s.refreshPlazaListCache()
+	}
+}
+
+func (s *Server) kickPlazaListCache() {
+	go s.refreshPlazaListCache()
+}
+
+func (s *Server) refreshPlazaListCache() {
+	if s == nil || s.Store == nil {
+		return
+	}
+	s.plazaListRebuild.Lock()
+	defer s.plazaListRebuild.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
 	rows, err := s.Store.ListPlazaShares(ctx, store.PlazaShareLimit)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		log.Printf("plaza list cache: %v", err)
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, plazaListItem(row))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"shares": out, "limit": store.PlazaShareLimit})
+	body, err := json.Marshal(map[string]any{"shares": out, "limit": store.PlazaShareLimit})
+	if err != nil {
+		log.Printf("plaza list cache encode: %v", err)
+		return
+	}
+	s.plazaListMu.Lock()
+	s.plazaListJSON = body
+	s.plazaListReady = true
+	s.plazaListMu.Unlock()
+}
+
+func (s *Server) cachedPlazaListJSON() ([]byte, bool) {
+	s.plazaListMu.RLock()
+	defer s.plazaListMu.RUnlock()
+	if !s.plazaListReady || len(s.plazaListJSON) == 0 {
+		return nil, false
+	}
+	return s.plazaListJSON, true
+}
+
+func (s *Server) handlePlazaListShares(w http.ResponseWriter, r *http.Request, uid int64) {
+	if r.Method != http.MethodGet {
+		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	if body, ok := s.cachedPlazaListJSON(); ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+		_, _ = w.Write([]byte("\n"))
+		return
+	}
+	s.refreshPlazaListCache()
+	if body, ok := s.cachedPlazaListJSON(); ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+		_, _ = w.Write([]byte("\n"))
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 }
 
 func (s *Server) handlePlazaShareDetail(w http.ResponseWriter, r *http.Request, uid int64) {
@@ -263,5 +341,6 @@ func (s *Server) handleUnpublishShare(w http.ResponseWriter, r *http.Request, ui
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
+	s.kickPlazaListCache()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

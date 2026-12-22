@@ -139,6 +139,7 @@ func (s *Server) handleAdminTakeDownShare(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
+	s.kickPlazaListCache()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -169,6 +170,7 @@ func (s *Server) handleAdminReviewShare(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
+	s.kickPlazaListCache()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

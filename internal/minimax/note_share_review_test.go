@@ -30,4 +30,8 @@ func TestParseNoteShareVerdict(t *testing.T) {
 	if err != nil || v.Pass || v.Reason != "违规" {
 		t.Fatalf("pass false: %v %#v", err, v)
 	}
+	v, err = ParseNoteShareVerdict("<think>Need output {\"pass\":true,\"reason\":\"\"}.</think>\n{\"pass\":true,\"reason\":\"\"}")
+	if err != nil || !v.Pass {
+		t.Fatalf("think example json: %v %#v", err, v)
+	}
 }

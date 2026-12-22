@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kymjs/noteapi/internal/appleid"
@@ -36,7 +37,11 @@ type Server struct {
 	appMarketReportGuard *appMarketReportGuard
 	releaseManifests     *release.Provider
 	// smsQuota 公开短信（注册 / 重置密码）发送频控：每 IP、每手机号、每设备 ID 滑动 24h 各最多 3 次；见 sms_public_quota.go 与 TECHNICAL.md §2.11。
-	smsQuota *smsquota.Window
+	smsQuota         *smsquota.Window
+	plazaListMu      sync.RWMutex
+	plazaListJSON    []byte
+	plazaListReady   bool
+	plazaListRebuild sync.Mutex
 }
 
 func NewServer(cfg *config.Config, st *store.Store) (*Server, error) {
@@ -49,6 +54,7 @@ func NewServer(cfg *config.Config, st *store.Store) (*Server, error) {
 		smsQuota:             smsquota.New(smsPublicQuotaPerWindow, 24*time.Hour),
 	}
 	s.startShareWorkers()
+	s.startPlazaListCache()
 	return s, nil
 }
 

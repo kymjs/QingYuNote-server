@@ -698,26 +698,36 @@ func (s *Store) ListAdminNoteShares(ctx context.Context, p AdminNoteShareListPar
 
 const PlazaShareLimit = 100
 
-// ListPlazaShares 当前上架且已进入广场排序的最近 100 条。
+// PlazaShareListExcerptChars 广场列表摘要截取长度，避免把 MEDIUMTEXT 正文整列拉出。
+const PlazaShareListExcerptChars = 800
+
+// ListPlazaShares 当前上架且已进入广场排序的最近 100 条（列表字段，不含正文/payload）。
 func (s *Store) ListPlazaShares(ctx context.Context, limit int) ([]NoteShareRow, error) {
 	if limit <= 0 || limit > PlazaShareLimit {
 		limit = PlazaShareLimit
 	}
-	q := `SELECT ` + noteShareSelectCols() + ` FROM note_shares
+	q := `SELECT user_id, note_id, title, LEFT(IFNULL(content_text, ''), ?), IFNULL(assets_json, '[]'),
+		author_name, author_avatar_url, shared_at, plaza_ranked_at,
+		IFNULL(note_type, 1), IFNULL(view_count, 0)
+FROM note_shares
 WHERE status = ? AND plaza_ranked_at IS NOT NULL
 ORDER BY plaza_ranked_at DESC LIMIT ?`
-	rows, err := s.DB.QueryContext(ctx, q, NoteShareStatusApproved, limit)
+	rows, err := s.DB.QueryContext(ctx, q, PlazaShareListExcerptChars, NoteShareStatusApproved, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []NoteShareRow
 	for rows.Next() {
-		r, err := scanNoteShare(rows)
-		if err != nil {
+		var r NoteShareRow
+		if err := rows.Scan(
+			&r.UserID, &r.NoteID, &r.Title, &r.ContentText, &r.AssetsJSON,
+			&r.AuthorName, &r.AuthorAvatarURL, &r.SharedAt, &r.PlazaRankedAt,
+			&r.NoteType, &r.ViewCount,
+		); err != nil {
 			return nil, err
 		}
-		out = append(out, *r)
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

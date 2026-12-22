@@ -164,20 +164,8 @@ var jsonObjectRe = regexp.MustCompile(`\{[\s\S]*\}`)
 // ParseVisionVerdict 从模型输出中提取 JSON 审核结果。
 func ParseVisionVerdict(text string) (VisionVerdict, error) {
 	var zero VisionVerdict
-	s := strings.TrimSpace(text)
-	s = strings.TrimPrefix(s, "```json")
-	s = strings.TrimPrefix(s, "```")
-	s = strings.TrimSuffix(s, "```")
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "{") {
-		m := jsonObjectRe.FindString(s)
-		if m == "" {
-			return zero, fmt.Errorf("no_json")
-		}
-		s = m
-	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+	raw, err := extractLastJSONObject(text)
+	if err != nil {
 		return zero, err
 	}
 	v := VisionVerdict{

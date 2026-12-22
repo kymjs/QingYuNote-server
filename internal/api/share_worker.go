@@ -27,6 +27,8 @@ func (s *Server) loopShareMembershipSweep() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		if _, err := s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC()); err != nil {
 			log.Printf("share membership sweep: %v", err)
+		} else {
+			s.refreshPlazaListCache()
 		}
 		cancel()
 	}
@@ -59,9 +61,10 @@ func (s *Server) processOneShareAIReview() {
 	if assets, aerr := row.Assets(); aerr == nil {
 		for _, a := range assets {
 			u := strings.TrimSpace(a.URL)
-			if u != "" {
-				imgs = append(imgs, u)
+			if !shareAssetLooksLikeImage(u) {
+				continue
 			}
+			imgs = append(imgs, u)
 		}
 	}
 	verdict, err := minimax.ReviewNoteShare(ctx, s.Cfg.MiniMaxBaseURL, s.Cfg.MiniMaxTokenPlanKey, s.Cfg.MiniMaxModel, row.ContentText, imgs)
@@ -71,7 +74,9 @@ func (s *Server) processOneShareAIReview() {
 	}
 	if err := s.Store.MarkNoteShareAIResult(ctx, row.ID, verdict.Pass, verdict.Reason, now); err != nil {
 		log.Printf("share ai mark id=%d: %v", row.ID, err)
+		return
 	}
+	s.kickPlazaListCache()
 }
 
 // KickShareWorkersOnce 创建分享后立即尝试审核。
