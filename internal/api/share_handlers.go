@@ -27,6 +27,7 @@ const (
 	maxShareAssetBytes       = 5 << 20
 	maxShareAssets           = 30
 	shareDefaultIconPath     = "/api/v1/public/share-assets/icon_shared_app.jpg"
+	shareDefaultIconURL      = "https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg"
 )
 
 type createShareWire struct {
@@ -405,27 +406,35 @@ func (s *Server) sharePageInput(row *store.NoteShareRow, viewCount int64) sharer
 }
 
 func (s *Server) shareDefaultIconURL() string {
-	base := strings.TrimRight(strings.TrimSpace(s.Cfg.PublicBaseURL), "/")
-	if base == "" {
-		base = "https://noteapi.kymjs.com"
-	}
-	return base + shareDefaultIconPath
+	return shareDefaultIconURL
 }
 
 // shareCardImageURL 微信卡片图：优先笔记首图，否则默认应用图标。
 func (s *Server) shareCardImageURL(row *store.NoteShareRow) string {
 	assets, _ := row.Assets()
 	for _, a := range assets {
-		u := strings.TrimSpace(a.URL)
+		u := wechatShareImageURL(a.URL)
 		if shareAssetLooksLikeImage(u) {
 			return u
 		}
 	}
 	md := stripNoteStateBlock(row.ContentMD)
-	if u := firstMarkdownImageURL(md); u != "" {
+	if u := wechatShareImageURL(firstMarkdownImageURL(md)); u != "" {
 		return u
 	}
 	return s.shareDefaultIconURL()
+}
+
+// wechatShareImageURL 微信卡片图必须是可公网访问的 https 地址。
+func wechatShareImageURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if strings.HasPrefix(u, "http://") {
+		u = "https://" + strings.TrimPrefix(u, "http://")
+	}
+	return u
 }
 
 func shareAssetLooksLikeImage(url string) bool {

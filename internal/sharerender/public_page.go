@@ -56,6 +56,9 @@ func shareOGMeta(title, description, imageURL, pageURL string) string {
 	b.WriteString(fmt.Sprintf(`<meta name="description" content="%s"/>`+"\n", d))
 	if img != "" {
 		b.WriteString(fmt.Sprintf(`<meta property="og:image" content="%s"/>`+"\n", img))
+		b.WriteString(fmt.Sprintf(`<meta property="og:image:secure_url" content="%s"/>`+"\n", img))
+		b.WriteString(fmt.Sprintf(`<meta property="og:image:type" content="image/jpeg"/>`+"\n"))
+		b.WriteString(fmt.Sprintf(`<meta itemprop="image" content="%s"/>`+"\n", img))
 		b.WriteString(fmt.Sprintf(`<meta name="twitter:card" content="summary_large_image"/>`+"\n"))
 		b.WriteString(fmt.Sprintf(`<meta name="twitter:image" content="%s"/>`+"\n", img))
 	}
@@ -88,6 +91,7 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 		descSrc = in.ContentMD
 	}
 	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
+	thumb := wechatThumbImg(in.ImageURL)
 	body := markdownToHTML(in.ContentMD)
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-Hans">
@@ -141,6 +145,7 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 </style>
 </head>
 <body>
+%s
 <div class="wrap"><div class="card"><div class="frame"><div class="frame-inner">
   <div class="head">%s<div class="author">%s</div></div>
   <div class="views">阅读 %d 次</div>
@@ -154,7 +159,15 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 <script>
   try { mermaid.initialize({ startOnLoad: true, theme: "neutral" }); } catch (e) {}
 </script>
-</body></html>`, title, og, avatarHTML, author, in.ViewCount, title, body, qr, html.EscapeString(slogan))
+</body></html>`, title, og, thumb, avatarHTML, author, in.ViewCount, title, body, qr, html.EscapeString(slogan))
+}
+
+func wechatThumbImg(imageURL string) string {
+	img := html.EscapeString(strings.TrimSpace(imageURL))
+	if img == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<img src="%s" alt="" width="300" height="300" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"/>`, img)
 }
 
 // BuildPendingSharePageHTML 审核中页：正文不可见，但 OG 卡片字段与正式页一致，便于微信抓取。
@@ -168,6 +181,7 @@ func BuildPendingSharePageHTML(in PublicPageInput) string {
 		descSrc = in.ContentMD
 	}
 	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
+	thumb := wechatThumbImg(in.ImageURL)
 	return fmt.Sprintf(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>%s · 审核中</title>
-%s</head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666;background:#FAF6EE"><h1 style="font-size:20px;color:#333">内容审核中</h1><p>通过后将在此展示笔记分享</p></body></html>`, title, og)
+%s</head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666;background:#FAF6EE">%s<h1 style="font-size:20px;color:#333">内容审核中</h1><p>通过后将在此展示笔记分享</p></body></html>`, title, og, thumb)
 }

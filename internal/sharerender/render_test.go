@@ -46,7 +46,9 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 		slogan,
 		`property="og:title" content="公开标题"`,
 		`property="og:image" content="https://cdn.example.com/note.jpg"`,
+		`property="og:image:secure_url" content="https://cdn.example.com/note.jpg"`,
 		`property="og:url" content="https://note.kymjs.com/share/1/abc"`,
+		`<img src="https://cdn.example.com/note.jpg"`,
 		"你好 世界 这是一段用于微信卡片的描述正文",
 	} {
 		if !strings.Contains(html, want) {
@@ -62,12 +64,13 @@ func TestBuildPendingSharePageHTMLIncludesOG(t *testing.T) {
 	html := BuildPendingSharePageHTML(PublicPageInput{
 		Title:       "待审标题",
 		ContentText: "审核前也能被微信抓到前三十个字左右的纯文本描述内容",
-		ImageURL:    "https://noteapi.kymjs.com/api/v1/public/share-assets/icon_shared_app.jpg",
+		ImageURL:    "https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg",
 		PageURL:     "https://note.kymjs.com/share/2/xyz",
 	})
 	for _, want := range []string{
 		`property="og:title" content="待审标题"`,
-		`property="og:image" content="https://noteapi.kymjs.com/api/v1/public/share-assets/icon_shared_app.jpg"`,
+		`property="og:image" content="https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg"`,
+		`<img src="https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg"`,
 		"审核前也能被微信抓到前三十个字左右的纯文本",
 		"内容审核中",
 	} {
