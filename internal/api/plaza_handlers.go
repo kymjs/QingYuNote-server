@@ -64,7 +64,7 @@ func plazaListItem(row store.NoteShareRow) map[string]any {
 	}
 }
 
-func plazaDetailPayload(row *store.NoteShareRow, uid int64, reposted bool) map[string]any {
+func (s *Server) plazaDetailPayload(row *store.NoteShareRow, uid int64, reposted bool) map[string]any {
 	assets, _ := row.Assets()
 	var payload any
 	if strings.TrimSpace(row.PayloadJSON) != "" {
@@ -92,6 +92,7 @@ func plazaDetailPayload(row *store.NoteShareRow, uid int64, reposted bool) map[s
 		"is_author":         row.UserID == uid,
 		"reposted":          reposted,
 		"repost_count":      row.RepostCount,
+		"share_url":         s.sharePageURL(row.UserID, row.NoteID),
 	}
 }
 
@@ -141,7 +142,7 @@ func (s *Server) handlePlazaShareDetail(w http.ResponseWriter, r *http.Request, 
 		row.ViewCount = vc
 	}
 	reposted, _ := s.Store.HasNoteShareRepost(ctx, uid, row.ID)
-	writeJSON(w, http.StatusOK, plazaDetailPayload(row, uid, reposted))
+	writeJSON(w, http.StatusOK, s.plazaDetailPayload(row, uid, reposted))
 }
 
 func (s *Server) handlePlazaRepostShare(w http.ResponseWriter, r *http.Request, uid int64) {
@@ -190,7 +191,7 @@ func (s *Server) handlePlazaRepostShare(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, plazaDetailPayload(row, uid, true))
+	writeJSON(w, http.StatusOK, s.plazaDetailPayload(row, uid, true))
 }
 
 func (s *Server) handleListMyShares(w http.ResponseWriter, r *http.Request, uid int64) {

@@ -58,6 +58,12 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	if !strings.Contains(html, `class="md"`) {
 		t.Fatal("expected markdown body container")
 	}
+	if !strings.Contains(html, `.wrap{max-width:none;width:100%;margin:0;padding:0;}`) {
+		t.Fatal("expected mobile wrap to drop margin and padding")
+	}
+	if !strings.Contains(html, `.card{width:100%;min-height:100vh;min-height:100dvh;border-radius:0;}`) {
+		t.Fatal("expected mobile card to fill the screen")
+	}
 }
 
 func TestBuildPendingSharePageHTMLIncludesOG(t *testing.T) {

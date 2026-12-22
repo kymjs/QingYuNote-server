@@ -142,6 +142,11 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
   .footer{display:flex;align-items:center;gap:12px;margin-top:22px;padding-top:14px;border-top:1px solid rgba(170,170,170,0.33);}
   .footer .slogan{flex:1;font-size:12px;color:#888;line-height:1.4;}
   .footer img.qr{width:72px;height:72px;flex:none;}
+  @media (max-width:768px){
+    html,body{background:linear-gradient(135deg,#FAF6EE,#D8E4CC);}
+    .wrap{max-width:none;width:100%%;margin:0;padding:0;}
+    .card{width:100%%;min-height:100vh;min-height:100dvh;border-radius:0;}
+  }
 </style>
 </head>
 <body>
