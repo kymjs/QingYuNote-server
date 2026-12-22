@@ -204,7 +204,6 @@ func (s *Server) handlePlazaShareDetail(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	ctx := r.Context()
-	_, _ = s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC())
 	row, err := s.Store.GetNoteShareByUserNote(ctx, authorID, noteID)
 	if errors.Is(err, store.ErrNoteShareNotFound) || !plazaShareVisible(row) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
@@ -241,7 +240,6 @@ func (s *Server) handlePlazaRepostShare(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	ctx := r.Context()
-	_, _ = s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC())
 	row, err := s.Store.GetNoteShareByUserNote(ctx, authorID, noteID)
 	if errors.Is(err, store.ErrNoteShareNotFound) || !plazaShareVisible(row) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})

@@ -285,7 +285,6 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, _ = s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC())
 	row, err := s.Store.GetNoteShareByUserNote(ctx, uid, noteID)
 	if errors.Is(err, store.ErrNoteShareNotFound) {
 		s.writeShareNotFound(w)
