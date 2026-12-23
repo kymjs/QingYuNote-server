@@ -106,14 +106,14 @@ func TestBuildPendingSharePageHTMLIncludesOG(t *testing.T) {
 		Title:            "待审标题",
 		ContentMD:        "审核前也能立刻看到正文",
 		ContentText:      "审核前也能被微信抓到前三十个字左右的纯文本描述内容",
-		ImageURL:         "https://note.kymjs.com/share/2/xyz?card=image",
+		ImageURL:         "https://noteapi.kymjs.com/api/v1/public/shares/2/xyz/card.jpg",
 		FallbackImageURL: "https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg",
 		PageURL:          "https://note.kymjs.com/share/2/xyz",
 	})
 	for _, want := range []string{
 		`property="og:title" content="待审标题"`,
-		`property="og:image" content="https://note.kymjs.com/share/2/xyz?card=image"`,
-		`<img src="https://note.kymjs.com/share/2/xyz?card=image"`,
+		`property="og:image" content="https://noteapi.kymjs.com/api/v1/public/shares/2/xyz/card.jpg"`,
+		`<img src="https://noteapi.kymjs.com/api/v1/public/shares/2/xyz/card.jpg"`,
 		`onerror="this.onerror=null;this.src='https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg';"`,
 		"审核前也能被微信抓到前三十个字左右的纯文本",
 		"待审标题",

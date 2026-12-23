@@ -63,7 +63,7 @@
 7. **反向代理**：Nginx/Caddy 将 `https://noteapi.kymjs.com` 反代到 `127.0.0.1:9443`（或你在 `LISTEN_ADDR` 设的端口）。  
    - **网页分享公开页**：将 `https://note.kymjs.com/share/` 反代到 noteapi：  
      ` /share/{uid}/{noteId}` → `https://noteapi.kymjs.com/api/v1/public/shares/{uid}/{noteId}`（默认 HTML）。示例：
-     完整示例见 `scripts/nginx-note-share.conf.example`。
+     完整示例见 `scripts/nginx-note-share.conf.example`。正则 `proxy_pass` 必须带 `$is_args$args`，否则查询串会被丢掉。微信卡片图走 ` /api/v1/public/shares/{uid}/{noteId}/card.jpg`，不依赖官网查询串。
    - **网页分享内容**：公开页由 noteapi 将快照 Markdown 渲染为 HTML（无需 Chrome 截图）。含图附件时仍需 `SHARE_WEBDAV_*`（可复用头像 WebDAV 凭据）与 MiniMax 异步审核。  
 
 

@@ -274,6 +274,33 @@ func (s *Server) sharePageURL(uid int64, noteID string) string {
 	return fmt.Sprintf("%s/%d/%s", base, uid, noteID)
 }
 
+func (s *Server) handlePublicShareCardImage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	uid, noteID, ok := parseSharePath(r.PathValue("userId"), r.PathValue("noteId"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	row, err := s.Store.GetNoteShareByUserNote(r.Context(), uid, noteID)
+	if errors.Is(err, store.ErrNoteShareNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
+		return
+	}
+	switch row.Status {
+	case store.NoteShareStatusApproved, store.NoteShareStatusPending:
+		s.writeShareCardImage(w, r, row)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
 func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
@@ -423,7 +450,15 @@ func (s *Server) shareDefaultIconURL() string {
 }
 
 func (s *Server) shareWeChatCardURL(row *store.NoteShareRow) string {
-	return s.sharePageURL(row.UserID, row.NoteID) + "?card=image"
+	// 官网 /share 反代是正则 location + proxy_pass URI，查询串会被丢掉。
+	// 微信卡片图必须走不依赖 query 的 noteapi 路径，才能真正返回 JPEG。
+	base := "https://noteapi.kymjs.com"
+	if s != nil && s.Cfg != nil {
+		if v := strings.TrimRight(strings.TrimSpace(s.Cfg.PublicBaseURL), "/"); v != "" {
+			base = v
+		}
+	}
+	return fmt.Sprintf("%s/api/v1/public/shares/%d/%s/card.jpg", base, row.UserID, row.NoteID)
 }
 
 // wechatShareImageURL 微信卡片图必须是可公网访问的 https 地址。

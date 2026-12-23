@@ -7,8 +7,18 @@
 #
 # 若 noteapi 与官网同机，可将 proxy_pass 改为 http://127.0.0.1:9443/...
 
+# 正则 location 里 proxy_pass 带 URI 时，默认不会转发查询串，必须显式拼 $is_args$args。
+location ~ ^/share/([^/]+)/([^/]+)/card\.jpg$ {
+    proxy_pass https://noteapi.kymjs.com/api/v1/public/shares/$1/$2/card.jpg$is_args$args;
+    proxy_http_version 1.1;
+    proxy_set_header Host noteapi.kymjs.com;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
 location ~ ^/share/([^/]+)/([^/]+)/?$ {
-    proxy_pass https://noteapi.kymjs.com/api/v1/public/shares/$1/$2;
+    proxy_pass https://noteapi.kymjs.com/api/v1/public/shares/$1/$2$is_args$args;
     proxy_http_version 1.1;
     proxy_set_header Host noteapi.kymjs.com;
     proxy_set_header X-Real-IP $remote_addr;

@@ -362,8 +362,8 @@ func wechatThumbImg(imageURL, fallbackURL string) string {
 	if fallback != "" && fallback != img {
 		onerror = fmt.Sprintf(` onerror="this.onerror=null;this.src='%s';"`, fallback)
 	}
-	// 微信内分享抓取页面第一张 ≥300×300 的图；img 本身保持可见尺寸，仅用外层隐藏。
-	return fmt.Sprintf(`<div aria-hidden="true" style="display:none"><img src="%s" alt="" width="300" height="300"%s/></div>`, img, onerror)
+	// 微信内分享抓取页面第一张 ≥300×300 的图；不能 display:none，也不能把 img 缩成 1px。
+	return fmt.Sprintf(`<img src="%s" alt="" width="300" height="300" style="position:absolute;left:-9999px;top:0;width:300px;height:300px;"%s/>`, img, onerror)
 }
 
 func mermaidBootScript(md string) string {

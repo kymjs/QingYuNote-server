@@ -68,3 +68,12 @@ func TestFetchPublicShareImageRejectsLocalURL(t *testing.T) {
 		t.Fatal("local url should not be fetched")
 	}
 }
+
+func TestShareWeChatCardURLUsesNoteAPIPath(t *testing.T) {
+	s := &Server{}
+	got := s.shareWeChatCardURL(&store.NoteShareRow{UserID: 6, NoteID: "abc"})
+	want := "https://noteapi.kymjs.com/api/v1/public/shares/6/abc/card.jpg"
+	if got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
