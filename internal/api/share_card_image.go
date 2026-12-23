@@ -18,11 +18,11 @@ const shareCardImageFetchTimeout = 4 * time.Second
 func (s *Server) writeShareCardImage(w http.ResponseWriter, r *http.Request, row *store.NoteShareRow) {
 	ctx := r.Context()
 	for _, candidate := range s.shareCardImageCandidates(row) {
-		data, ct, ok := fetchPublicShareImage(ctx, candidate)
+		data, _, ok := fetchPublicShareImage(ctx, candidate)
 		if !ok {
 			continue
 		}
-		writeShareImageBytes(w, r, ct, data)
+		writeShareImageBytes(w, r, "image/jpeg", sharerender.WeChatShareThumbJPEG(data))
 		return
 	}
 	writeShareImageBytes(w, r, "image/jpeg", sharerender.IconSharedApp300JPG)

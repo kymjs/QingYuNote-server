@@ -26,6 +26,20 @@ func TestBuildCardHTMLContainsQingyuLightAndQR(t *testing.T) {
 	}
 }
 
+func TestBuildPublicSharePageHTMLRewritesLegacyShareCDNImages(t *testing.T) {
+	html := BuildPublicSharePageHTML(PublicPageInput{
+		Title:     "配图",
+		ContentMD: "![封面](https://cdn.kymjs.com:8843/note-share/cover.jpg)\n",
+		PageURL:   "https://note.kymjs.com/share/1/abc",
+	})
+	if !strings.Contains(html, `src="https://cdn2.kymjs.com/note-share/cover.jpg"`) {
+		t.Fatalf("legacy share image not rewritten: %s", html)
+	}
+	if strings.Contains(html, "cdn.kymjs.com:8843/note-share") {
+		t.Fatalf("legacy share cdn still present in public html")
+	}
+}
+
 func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	html := BuildPublicSharePageHTML(PublicPageInput{
 		Title:       "公开标题",
@@ -92,6 +106,12 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	}
 	if !strings.Contains(html, `width="300" height="300"`) {
 		t.Fatal("expected wechat thumb to declare 300x300")
+	}
+	if !strings.Contains(html, `<div aria-hidden="true" style="display:none"><img src=`) {
+		t.Fatal("wechat thumb should be wrapped in display:none, img itself stays visible")
+	}
+	if strings.Contains(html, "left:-9999px") {
+		t.Fatal("wechat thumb must not be placed offscreen")
 	}
 	if !strings.Contains(html, `id="share-dl-btn" href="https://note.kymjs.com">点击下载</a>`) {
 		t.Fatal("expected mobile download button text 点击下载")

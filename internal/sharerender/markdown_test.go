@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestMarkdownToHTMLRewritesLegacyShareCDNImages(t *testing.T) {
+	html := MarkdownToHTML("![图](https://cdn.kymjs.com:8843/note-share/a.jpg)\n\n![行内](http://cdn.kymjs.com:8843/note-share/b.png) 后文\n")
+	if !strings.Contains(html, `src="https://cdn2.kymjs.com/note-share/a.jpg"`) {
+		t.Fatalf("block image not rewritten: %s", html)
+	}
+	if !strings.Contains(html, `src="https://cdn2.kymjs.com/note-share/b.png"`) {
+		t.Fatalf("inline image not rewritten: %s", html)
+	}
+	if strings.Contains(html, "cdn.kymjs.com:8843/note-share") {
+		t.Fatalf("legacy share cdn still present: %s", html)
+	}
+}
+
 func TestMarkdownToHTMLCheckboxes(t *testing.T) {
 	html := MarkdownToHTML("[ ] 待办一项\n[-] 已完成\n☐ 方框未选\n")
 	if !strings.Contains(html, `type="checkbox" disabled`) {

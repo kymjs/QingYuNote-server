@@ -116,7 +116,7 @@ func markdownToHTML(md string) string {
 			continue
 		}
 		if m := reImageLineMD.FindStringSubmatch(trim); len(m) == 3 {
-			src := strings.TrimSpace(m[2])
+			src := HTTPSImageURL(m[2])
 			if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") || strings.HasPrefix(src, "data:") {
 				fmt.Fprintf(&b, `<p class="img"><img src="%s" alt="%s"/></p>`+"\n", html.EscapeString(src), html.EscapeString(m[1]))
 			} else {
@@ -309,7 +309,7 @@ func inlineFormat(s string) string {
 		if len(sub) < 3 {
 			return m
 		}
-		src := strings.TrimSpace(sub[2])
+		src := HTTPSImageURL(sub[2])
 		if !(strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") || strings.HasPrefix(src, "data:")) {
 			return m
 		}

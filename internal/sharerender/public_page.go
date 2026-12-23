@@ -294,7 +294,7 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 	if author == "" {
 		author = "轻羽云笔记用户"
 	}
-	avatar := strings.TrimSpace(in.AuthorAvatarURL)
+	avatar := HTTPSImageURL(in.AuthorAvatarURL)
 	avatarHTML := `<div class="avatar placeholder"></div>`
 	if avatar != "" && (strings.HasPrefix(avatar, "http://") || strings.HasPrefix(avatar, "https://") || strings.HasPrefix(avatar, "data:")) {
 		avatarHTML = fmt.Sprintf(`<img class="avatar" src="%s" alt=""/>`, html.EscapeString(avatar))
@@ -362,8 +362,8 @@ func wechatThumbImg(imageURL, fallbackURL string) string {
 	if fallback != "" && fallback != img {
 		onerror = fmt.Sprintf(` onerror="this.onerror=null;this.src='%s';"`, fallback)
 	}
-	// 微信内分享抓取页面第一张 ≥300×300 的图；不能 display:none，也不能把 img 缩成 1px。
-	return fmt.Sprintf(`<img src="%s" alt="" width="300" height="300" style="position:absolute;left:-9999px;top:0;width:300px;height:300px;"%s/>`, img, onerror)
+	// 微信内分享约 1 秒内抓第一张边长 >290 的图；img 自身不能 display:none / 离屏，否则容易超时丢图。
+	return fmt.Sprintf(`<div aria-hidden="true" style="display:none"><img src="%s" alt="" width="300" height="300"%s/></div>`, img, onerror)
 }
 
 func mermaidBootScript(md string) string {

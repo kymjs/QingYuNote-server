@@ -467,10 +467,7 @@ func wechatShareImageURL(raw string) string {
 	if u == "" {
 		return ""
 	}
-	if strings.HasPrefix(u, "http://") {
-		u = "https://" + strings.TrimPrefix(u, "http://")
-	}
-	return u
+	return sharerender.HTTPSImageURL(u)
 }
 
 func shareAssetLooksLikeImage(url string) bool {

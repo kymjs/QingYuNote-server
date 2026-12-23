@@ -28,6 +28,24 @@ func TestShareCardImageCandidatesPrefersAssetsThenMarkdown(t *testing.T) {
 	}
 }
 
+func TestShareCardImageCandidatesRewritesLegacyShareCDN(t *testing.T) {
+	s := &Server{}
+	row := &store.NoteShareRow{
+		AssetsJSON: `[{"id":"1","url":"https://cdn.kymjs.com:8843/note-share/a.png"}]`,
+		ContentMD:  "![图](http://cdn.kymjs.com:8843/note-share/b.jpg)\n",
+	}
+	got := s.shareCardImageCandidates(row)
+	if len(got) != 2 {
+		t.Fatalf("candidates=%v", got)
+	}
+	if got[0] != "https://cdn2.kymjs.com/note-share/a.png" {
+		t.Fatalf("first=%s", got[0])
+	}
+	if got[1] != "https://cdn2.kymjs.com/note-share/b.jpg" {
+		t.Fatalf("second=%s", got[1])
+	}
+}
+
 func TestWriteShareCardImageFallsBackWhenNoDisplayableImage(t *testing.T) {
 	s := &Server{}
 	row := &store.NoteShareRow{
