@@ -347,6 +347,40 @@ WHERE id = ?`, status, passInt, reason, now, now, id)
 	return err
 }
 
+// ListPendingNoteShares 返回仍处于 pending 的分享，供启动时统一拒审。
+func (s *Store) ListPendingNoteShares(ctx context.Context) ([]NoteShareRow, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+noteShareSelectCols()+` FROM note_shares WHERE status = ? ORDER BY id ASC`, NoteShareStatusPending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NoteShareRow
+	for rows.Next() {
+		r, scanErr := scanNoteShare(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+// RejectPendingNoteShares 将全部 pending 分享标为审核不通过。
+func (s *Store) RejectPendingNoteShares(ctx context.Context, reason string, now time.Time) (int64, error) {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
+	res, err := s.DB.ExecContext(ctx, `
+UPDATE note_shares
+SET status = ?, ai_pass = 0, ai_reason = ?, ai_reviewed_at = ?, updated_at = ?
+WHERE status = ?`, NoteShareStatusRejected, reason, now, now, NoteShareStatusPending)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (s *Store) TakeDownNoteShare(ctx context.Context, userID int64, noteID string, now time.Time) error {
 	res, err := s.DB.ExecContext(ctx, `
 UPDATE note_shares SET status = ?, updated_at = ?
