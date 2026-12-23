@@ -170,13 +170,16 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		NoteType:        req.NoteType,
 		PayloadJSON:     payloadJSON,
 		UpdateRank:      !req.SyncUpdate,
+		SyncUpdate:      req.SyncUpdate,
 		Now:             now,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
-	s.KickShareWorkersOnce()
+	if row.Status == store.NoteShareStatusPending {
+		s.KickShareWorkersOnce()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"share_url":       s.sharePageURL(uid, noteID),
 		"status":          row.Status,

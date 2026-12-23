@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -95,10 +98,13 @@ type UpsertNoteShareInput struct {
 	NoteType        int
 	PayloadJSON     string
 	UpdateRank      bool
-	Now             time.Time
+	// SyncUpdate 为 true 时表示云同步覆盖快照：审核相关正文未变则保留原审核结论。
+	SyncUpdate bool
+	Now        time.Time
 }
 
-// UpsertNoteShare 覆盖同一 user_id+note_id；重置为 pending/queued，保留 view_count。
+// UpsertNoteShare 覆盖同一 user_id+note_id；默认重置为 pending/queued，保留 view_count。
+// SyncUpdate 且审核指纹未变时，保留原 status / AI 结论，避免广场详情在复审窗口被当成下架。
 func (s *Store) UpsertNoteShare(ctx context.Context, in UpsertNoteShareInput) (*NoteShareRow, error) {
 	noteID := strings.TrimSpace(in.NoteID)
 	if in.UserID <= 0 || noteID == "" {
@@ -127,6 +133,29 @@ func (s *Store) UpsertNoteShare(ctx context.Context, in UpsertNoteShareInput) (*
 	payload := strings.TrimSpace(in.PayloadJSON)
 	if payload == "" {
 		payload = "{}"
+	}
+	if in.SyncUpdate {
+		existing, gerr := s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
+		if gerr != nil && !errors.Is(gerr, ErrNoteShareNotFound) {
+			return nil, gerr
+		}
+		if existing != nil && existing.Status != NoteShareStatusTakenDown &&
+			shareReviewFingerprint(existing.Title, existing.ContentMD, existing.ContentText, existing.AssetsJSON, existing.NoteType, existing.PayloadJSON) ==
+				shareReviewFingerprint(title, in.ContentMD, in.ContentText, assets, noteType, payload) &&
+			(existing.Status == NoteShareStatusApproved || existing.Status == NoteShareStatusRejected) {
+			_, err := s.DB.ExecContext(ctx, `
+UPDATE note_shares
+SET title = ?, content_md = ?, content_text = ?, assets_json = ?,
+    author_name = ?, author_avatar_url = ?, note_type = ?, payload_json = ?, updated_at = ?
+WHERE user_id = ? AND note_id = ?`,
+				title, in.ContentMD, in.ContentText, assets,
+				author, strings.TrimSpace(in.AuthorAvatarURL), noteType, payload, now,
+				in.UserID, noteID)
+			if err != nil {
+				return nil, err
+			}
+			return s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
+		}
 	}
 	var plaza any
 	if in.UpdateRank {
@@ -850,4 +879,57 @@ SELECT COUNT(*) FROM (
 		return st, err
 	}
 	return st, nil
+}
+
+var shareReviewURLPattern = regexp.MustCompile(`https?://[^\s"'\\]+`)
+
+func shareReviewURLIdentity(rawURL string) string {
+	u := strings.TrimSpace(rawURL)
+	u = strings.TrimRight(u, ".,);]")
+	if i := strings.Index(u, "?"); i >= 0 {
+		u = u[:i]
+	}
+	if i := strings.LastIndex(u, "/"); i >= 0 && i+1 < len(u) {
+		return u[i+1:]
+	}
+	return u
+}
+
+func normalizeShareReviewText(raw string) string {
+	return shareReviewURLPattern.ReplaceAllStringFunc(strings.TrimSpace(raw), shareReviewURLIdentity)
+}
+
+func normalizeShareReviewAssets(raw string) string {
+	assets, err := (NoteShareRow{AssetsJSON: raw}).Assets()
+	if err != nil || len(assets) == 0 {
+		return normalizeShareReviewText(raw)
+	}
+	parts := make([]string, 0, len(assets))
+	for _, a := range assets {
+		id := strings.TrimSpace(a.ID)
+		sha := strings.TrimSpace(a.SHA256)
+		kind := "file"
+		lower := strings.ToLower(a.URL)
+		if strings.Contains(lower, ".wav") || strings.Contains(lower, ".mp3") || strings.Contains(lower, ".m4a") {
+			kind = "audio"
+		} else if strings.TrimSpace(a.URL) != "" {
+			kind = "image"
+		}
+		parts = append(parts, kind+"|"+id+"|"+sha+"|"+shareReviewURLIdentity(a.URL))
+	}
+	return strings.Join(parts, ",")
+}
+
+// shareReviewFingerprint 用于判断同步覆盖是否改动了需重新审核的正文/附件。
+// 附件按内容哈希落盘，同步重传后文件名不变；指纹保留文件名、忽略 CDN 域名差异。
+func shareReviewFingerprint(title, contentMD, contentText, assetsJSON string, noteType int, payloadJSON string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		strings.TrimSpace(title),
+		normalizeShareReviewText(contentMD),
+		strings.TrimSpace(contentText),
+		normalizeShareReviewAssets(assetsJSON),
+		fmt.Sprintf("%d", noteType),
+		normalizeShareReviewText(payloadJSON),
+	}, "\n")))
+	return hex.EncodeToString(sum[:])
 }
