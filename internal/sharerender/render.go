@@ -21,6 +21,9 @@ var websiteQRCodePNG []byte
 //go:embed assets/icon_shared_app.jpg
 var IconSharedAppJPG []byte
 
+//go:embed assets/icon_shared_app_300.jpg
+var IconSharedApp300JPG []byte
+
 const (
 	cardWidthPx = 720
 	slogan      = "轻羽云笔记：记录本身，就是意义"

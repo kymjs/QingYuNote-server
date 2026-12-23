@@ -275,7 +275,7 @@ func (s *Server) sharePageURL(uid int64, noteID string) string {
 }
 
 func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, `{"error":"method_not_allowed"}`, http.StatusMethodNotAllowed)
 		return
 	}
@@ -296,8 +296,13 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wantJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || r.URL.Query().Get("format") == "json"
+	wantCard := r.URL.Query().Get("card") == "image"
 	switch row.Status {
 	case store.NoteShareStatusApproved:
+		if wantCard {
+			s.writeShareCardImage(w, r, row)
+			return
+		}
 		if wantJSON {
 			assets, _ := row.Assets()
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -312,22 +317,34 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 				"allow_repost":      row.AllowRepost,
 				"shared_at":         row.SharedAt.UTC().Format(time.RFC3339Nano),
 				"schema_version":    row.SchemaVersion,
-				"card_image_url":    nullStringValue(row.CardImageURL),
+				"card_image_url":    s.shareWeChatCardURL(row),
 			})
 			return
 		}
 		vc := row.ViewCount
-		if _, n, err := s.Store.TryIncrementShareView(ctx, row.ID, hashShareIP(clientIP(r)), time.Now().UTC()); err == nil {
-			vc = n
+		if r.Method != http.MethodHead {
+			if _, n, err := s.Store.TryIncrementShareView(ctx, row.ID, hashShareIP(clientIP(r)), time.Now().UTC()); err == nil {
+				vc = n
+			}
 		}
-		s.writeShareApprovedHTML(w, row, vc)
+		s.writeShareApprovedHTML(w, row, vc, false)
 		return
 	case store.NoteShareStatusPending:
+		if wantCard {
+			s.writeShareCardImage(w, r, row)
+			return
+		}
 		if wantJSON {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_ready"})
 			return
 		}
-		s.writeSharePendingHTML(w, row)
+		vc := row.ViewCount
+		if r.Method != http.MethodHead {
+			if _, n, err := s.Store.TryIncrementShareView(ctx, row.ID, hashShareIP(clientIP(r)), time.Now().UTC()); err == nil {
+				vc = n
+			}
+		}
+		s.writeShareApprovedHTML(w, row, vc, true)
 		return
 	default:
 		s.writeShareNotFound(w)
@@ -377,30 +394,27 @@ func (s *Server) writeShareNotFound(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>未找到</title></head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666"><p>分享不存在或已下架</p></body></html>`))
 }
 
-func (s *Server) writeSharePendingHTML(w http.ResponseWriter, row *store.NoteShareRow) {
+func (s *Server) writeShareApprovedHTML(w http.ResponseWriter, row *store.NoteShareRow, viewCount int64, noIndex bool) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	w.WriteHeader(http.StatusOK)
-	page := sharerender.BuildPendingSharePageHTML(s.sharePageInput(row, 0))
+	if noIndex {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	}
+	page := sharerender.BuildPublicSharePageHTML(s.sharePageInput(row, viewCount, noIndex))
 	_, _ = w.Write([]byte(page))
 }
 
-func (s *Server) writeShareApprovedHTML(w http.ResponseWriter, row *store.NoteShareRow, viewCount int64) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	page := sharerender.BuildPublicSharePageHTML(s.sharePageInput(row, viewCount))
-	_, _ = w.Write([]byte(page))
-}
-
-func (s *Server) sharePageInput(row *store.NoteShareRow, viewCount int64) sharerender.PublicPageInput {
+func (s *Server) sharePageInput(row *store.NoteShareRow, viewCount int64, noIndex bool) sharerender.PublicPageInput {
 	return sharerender.PublicPageInput{
-		Title:           row.Title,
-		ContentMD:       stripNoteStateBlock(row.ContentMD),
-		ContentText:     stripMDRough(row.ContentText),
-		AuthorName:      row.AuthorName,
-		AuthorAvatarURL: row.AuthorAvatarURL,
-		ViewCount:       viewCount,
-		ImageURL:        s.shareCardImageURL(row),
-		PageURL:         s.sharePageURL(row.UserID, row.NoteID),
+		Title:            row.Title,
+		ContentMD:        stripNoteStateBlock(row.ContentMD),
+		ContentText:      stripMDRough(row.ContentText),
+		AuthorName:       row.AuthorName,
+		AuthorAvatarURL:  row.AuthorAvatarURL,
+		ViewCount:        viewCount,
+		ImageURL:         s.shareWeChatCardURL(row),
+		FallbackImageURL: s.shareDefaultIconURL(),
+		PageURL:          s.sharePageURL(row.UserID, row.NoteID),
+		NoIndex:          noIndex,
 	}
 }
 
@@ -408,20 +422,8 @@ func (s *Server) shareDefaultIconURL() string {
 	return shareDefaultIconURL
 }
 
-// shareCardImageURL 微信卡片图：优先笔记首图，否则默认应用图标。
-func (s *Server) shareCardImageURL(row *store.NoteShareRow) string {
-	assets, _ := row.Assets()
-	for _, a := range assets {
-		u := wechatShareImageURL(a.URL)
-		if shareAssetLooksLikeImage(u) {
-			return u
-		}
-	}
-	md := stripNoteStateBlock(row.ContentMD)
-	if u := wechatShareImageURL(firstMarkdownImageURL(md)); u != "" {
-		return u
-	}
-	return s.shareDefaultIconURL()
+func (s *Server) shareWeChatCardURL(row *store.NoteShareRow) string {
+	return s.sharePageURL(row.UserID, row.NoteID) + "?card=image"
 }
 
 // wechatShareImageURL 微信卡片图必须是可公网访问的 https 地址。

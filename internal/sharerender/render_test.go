@@ -7,8 +7,8 @@ import (
 
 func TestBuildCardHTMLContainsQingyuLightAndQR(t *testing.T) {
 	html := BuildCardHTML(CardInput{
-		Title:     "测试标题",
-		ContentMD: "# Hello\n\n正文 `code`\n\n```mermaid\ngraph TD; A-->B\n```\n",
+		Title:      "测试标题",
+		ContentMD:  "# Hello\n\n正文 `code`\n\n```mermaid\ngraph TD; A-->B\n```\n",
 		AuthorName: "作者",
 	})
 	for _, want := range []string{
@@ -48,7 +48,7 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 		`property="og:image" content="https://cdn.example.com/note.jpg"`,
 		`property="og:image:secure_url" content="https://cdn.example.com/note.jpg"`,
 		`property="og:url" content="https://note.kymjs.com/share/1/abc"`,
-		`<img src="https://cdn.example.com/note.jpg"`,
+		`<img src="https://cdn.example.com/note.jpg" alt="" width="300" height="300"`,
 		"你好 世界 这是一段用于微信卡片的描述正文",
 	} {
 		if !strings.Contains(html, want) {
@@ -87,6 +87,12 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 	if strings.Count(html, "data:image/png;base64,") < 2 {
 		t.Fatal("expected footer QR and desktop corner QR")
 	}
+	if strings.Contains(html, "width:1px;height:1px") {
+		t.Fatal("wechat thumb must stay >=300px, not 1px")
+	}
+	if !strings.Contains(html, `width="300" height="300"`) {
+		t.Fatal("expected wechat thumb to declare 300x300")
+	}
 	if !strings.Contains(html, `id="share-dl-btn" href="https://note.kymjs.com">点击下载</a>`) {
 		t.Fatal("expected mobile download button text 点击下载")
 	}
@@ -97,21 +103,29 @@ func TestBuildPublicSharePageHTMLRendersMarkdown(t *testing.T) {
 
 func TestBuildPendingSharePageHTMLIncludesOG(t *testing.T) {
 	html := BuildPendingSharePageHTML(PublicPageInput{
-		Title:       "待审标题",
-		ContentText: "审核前也能被微信抓到前三十个字左右的纯文本描述内容",
-		ImageURL:    "https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg",
-		PageURL:     "https://note.kymjs.com/share/2/xyz",
+		Title:            "待审标题",
+		ContentMD:        "审核前也能立刻看到正文",
+		ContentText:      "审核前也能被微信抓到前三十个字左右的纯文本描述内容",
+		ImageURL:         "https://note.kymjs.com/share/2/xyz?card=image",
+		FallbackImageURL: "https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg",
+		PageURL:          "https://note.kymjs.com/share/2/xyz",
 	})
 	for _, want := range []string{
 		`property="og:title" content="待审标题"`,
-		`property="og:image" content="https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg"`,
-		`<img src="https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg"`,
+		`property="og:image" content="https://note.kymjs.com/share/2/xyz?card=image"`,
+		`<img src="https://note.kymjs.com/share/2/xyz?card=image"`,
+		`onerror="this.onerror=null;this.src='https://cdn2.kymjs.com/qiniu/icons/icon_shared_app.jpg';"`,
 		"审核前也能被微信抓到前三十个字左右的纯文本",
-		"内容审核中",
+		"待审标题",
+		"审核前也能立刻看到正文",
+		`content="noindex,nofollow"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("missing %q in pending html", want)
 		}
+	}
+	if strings.Contains(html, "内容审核中") {
+		t.Fatal("pending page should render note content immediately")
 	}
 }
 
@@ -130,5 +144,18 @@ func TestIconSharedAppEmbedded(t *testing.T) {
 	if len(IconSharedAppJPG) < 1000 {
 		t.Fatalf("expected embedded icon_shared_app.jpg, got %d bytes", len(IconSharedAppJPG))
 	}
+	if len(IconSharedApp300JPG) < 1000 {
+		t.Fatalf("expected embedded icon_shared_app_300.jpg, got %d bytes", len(IconSharedApp300JPG))
+	}
 }
 
+func TestPublicSharePageSkipsMermaidWhenUnused(t *testing.T) {
+	html := BuildPublicSharePageHTML(PublicPageInput{
+		Title:     "无图笔记",
+		ContentMD: "只有文字",
+		ImageURL:  "https://cdn.example.com/card.jpg",
+	})
+	if strings.Contains(html, "mermaid.min.js") {
+		t.Fatal("plain notes should not block first paint on mermaid")
+	}
+}

@@ -10,14 +10,16 @@ import (
 
 // PublicPageInput 公开分享页（Markdown HTML 直出）。
 type PublicPageInput struct {
-	Title           string
-	ContentMD       string
-	ContentText     string
-	AuthorName      string
-	AuthorAvatarURL string
-	ViewCount       int64
-	ImageURL        string
-	PageURL         string
+	Title            string
+	ContentMD        string
+	ContentText      string
+	AuthorName       string
+	AuthorAvatarURL  string
+	ViewCount        int64
+	ImageURL         string
+	FallbackImageURL string
+	PageURL          string
+	NoIndex          bool
 }
 
 // OGDescription 去掉 Markdown 后取前 n 个字符，供微信等链接卡片使用。
@@ -50,16 +52,16 @@ func shareOGMeta(title, description, imageURL, pageURL string) string {
 	img := html.EscapeString(strings.TrimSpace(imageURL))
 	url := html.EscapeString(strings.TrimSpace(pageURL))
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(`<meta property="og:type" content="article"/>`+"\n"))
+	b.WriteString(fmt.Sprintf(`<meta property="og:type" content="article"/>` + "\n"))
 	b.WriteString(fmt.Sprintf(`<meta property="og:title" content="%s"/>`+"\n", t))
 	b.WriteString(fmt.Sprintf(`<meta property="og:description" content="%s"/>`+"\n", d))
 	b.WriteString(fmt.Sprintf(`<meta name="description" content="%s"/>`+"\n", d))
 	if img != "" {
 		b.WriteString(fmt.Sprintf(`<meta property="og:image" content="%s"/>`+"\n", img))
 		b.WriteString(fmt.Sprintf(`<meta property="og:image:secure_url" content="%s"/>`+"\n", img))
-		b.WriteString(fmt.Sprintf(`<meta property="og:image:type" content="image/jpeg"/>`+"\n"))
+		b.WriteString(fmt.Sprintf(`<meta property="og:image:type" content="image/jpeg"/>` + "\n"))
 		b.WriteString(fmt.Sprintf(`<meta itemprop="image" content="%s"/>`+"\n", img))
-		b.WriteString(fmt.Sprintf(`<meta name="twitter:card" content="summary_large_image"/>`+"\n"))
+		b.WriteString(fmt.Sprintf(`<meta name="twitter:card" content="summary_large_image"/>` + "\n"))
 		b.WriteString(fmt.Sprintf(`<meta name="twitter:image" content="%s"/>`+"\n", img))
 	}
 	if url != "" {
@@ -301,17 +303,21 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
 	if descSrc == "" {
 		descSrc = in.ContentMD
 	}
-	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
-	thumb := wechatThumbImg(in.ImageURL)
+	ogImage := shareCardImageURL(in)
+	og := shareOGMeta(in.Title, descSrc, ogImage, in.PageURL)
+	thumb := wechatThumbImg(ogImage, in.FallbackImageURL)
 	body := markdownToHTML(in.ContentMD)
+	robots := ""
+	if in.NoIndex {
+		robots = `<meta name="robots" content="noindex,nofollow"/>` + "\n"
+	}
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
+%s<meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>%s · 轻羽云笔记</title>
-%s<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<style>%s</style>
+%s<style>%s</style>
 </head>
 <body>
 %s
@@ -330,33 +336,60 @@ func BuildPublicSharePageHTML(in PublicPageInput) string {
     <div class="slogan">%s</div>
   </div>
 </div></div></div></div>
-<script>
-  try { mermaid.initialize({ startOnLoad: true, theme: "neutral" }); } catch (e) {}
-</script>
 %s
-</body></html>`, title, og, publicSharePageCSS, thumb, qr, publicShareOfficialURL, publicShareDownloadLabel, avatarHTML, author, in.ViewCount, title, body, qr, publicShareOfficialURL, publicShareMobileDownloadLabel, html.EscapeString(slogan), publicShareDownloadScript)
+%s
+</body></html>`, robots, title, og, publicSharePageCSS, thumb, qr, publicShareOfficialURL, publicShareDownloadLabel, avatarHTML, author, in.ViewCount, title, body, qr, publicShareOfficialURL, publicShareMobileDownloadLabel, html.EscapeString(slogan), mermaidBootScript(in.ContentMD), publicShareDownloadScript)
 }
 
-func wechatThumbImg(imageURL string) string {
+func shareCardImageURL(in PublicPageInput) string {
+	img := strings.TrimSpace(in.ImageURL)
+	if img != "" {
+		return img
+	}
+	return strings.TrimSpace(in.FallbackImageURL)
+}
+
+func wechatThumbImg(imageURL, fallbackURL string) string {
 	img := html.EscapeString(strings.TrimSpace(imageURL))
+	fallback := html.EscapeString(strings.TrimSpace(fallbackURL))
+	if img == "" {
+		img = fallback
+	}
 	if img == "" {
 		return ""
 	}
-	return fmt.Sprintf(`<img src="%s" alt="" width="300" height="300" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"/>`, img)
+	onerror := ""
+	if fallback != "" && fallback != img {
+		onerror = fmt.Sprintf(` onerror="this.onerror=null;this.src='%s';"`, fallback)
+	}
+	// 微信内分享抓取页面第一张 ≥300×300 的图；img 本身保持可见尺寸，仅用外层隐藏。
+	return fmt.Sprintf(`<div aria-hidden="true" style="display:none"><img src="%s" alt="" width="300" height="300"%s/></div>`, img, onerror)
 }
 
-// BuildPendingSharePageHTML 审核中页：正文不可见，但 OG 卡片字段与正式页一致，便于微信抓取。
+func mermaidBootScript(md string) string {
+	if !contentNeedsMermaid(md) {
+		return ""
+	}
+	return `<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js" defer></script>
+<script>
+  function bootMermaid() {
+    try { mermaid.initialize({ startOnLoad: true, theme: "neutral" }); } catch (e) {}
+  }
+  if (window.mermaid) { bootMermaid(); }
+  else { window.addEventListener('load', bootMermaid); }
+</script>`
+}
+
+func contentNeedsMermaid(md string) bool {
+	lower := strings.ToLower(md)
+	return strings.Contains(lower, "```mermaid") ||
+		strings.Contains(lower, "```mindmap") ||
+		strings.Contains(lower, "```flowchart") ||
+		strings.Contains(lower, "```graph")
+}
+
+// BuildPendingSharePageHTML 审核未完成时仍直出标题和正文，避免打开分享页空等。
 func BuildPendingSharePageHTML(in PublicPageInput) string {
-	title := html.EscapeString(strings.TrimSpace(in.Title))
-	if title == "" {
-		title = "无标题"
-	}
-	descSrc := strings.TrimSpace(in.ContentText)
-	if descSrc == "" {
-		descSrc = in.ContentMD
-	}
-	og := shareOGMeta(in.Title, descSrc, in.ImageURL, in.PageURL)
-	thumb := wechatThumbImg(in.ImageURL)
-	return fmt.Sprintf(`<!DOCTYPE html><html lang="zh-Hans"><head><meta charset="utf-8"/><meta name="robots" content="noindex,nofollow"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>%s · 审核中</title>
-%s</head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#666;background:#FAF6EE">%s<h1 style="font-size:20px;color:#333">内容审核中</h1><p>通过后将在此展示笔记分享</p></body></html>`, title, og, thumb)
+	in.NoIndex = true
+	return BuildPublicSharePageHTML(in)
 }
