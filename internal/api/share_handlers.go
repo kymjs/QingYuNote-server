@@ -177,6 +177,12 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, uid i
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
+	if !req.SyncUpdate && row.Status == store.NoteShareStatusPending {
+		s.plazaAwaitReview.Store(row.ID, struct{}{})
+	}
+	if !req.SyncUpdate {
+		s.onNewPlazaShare(row)
+	}
 	if row.Status == store.NoteShareStatusPending {
 		s.KickShareWorkersOnce()
 	}

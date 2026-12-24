@@ -29,44 +29,17 @@ func (s *Server) startShareWorkers() {
 	s.rejectPendingSharesOnStartup()
 	// 公开页改为 Markdown HTML 直出，不再跑 Chrome 长图 worker。
 	go s.loopShareAIReview()
-	go s.loopShareMembershipSweep()
 }
 
-func shareSweepLocation() *time.Location {
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		return time.FixedZone("CST", 8*3600)
-	}
-	return loc
-}
-
-// nextShareMembershipSweepAt 下一自然日（Asia/Shanghai）00:05，会员按日过期，一天扫一次即可。
-func nextShareMembershipSweepAt(now time.Time) time.Time {
-	loc := shareSweepLocation()
-	local := now.In(loc)
-	return time.Date(local.Year(), local.Month(), local.Day()+1, 0, 5, 0, 0, loc)
-}
-
+// runShareMembershipSweep 仅在有人主动分享时跑一轮：过期会员的分享下架。
 func (s *Server) runShareMembershipSweep() {
+	if s == nil || s.Store == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if _, err := s.Store.TakeDownSharesForExpiredMembers(ctx, time.Now().UTC()); err != nil {
 		log.Printf("share membership sweep: %v", err)
-		return
-	}
-	s.refreshPlazaListCache()
-}
-
-func (s *Server) loopShareMembershipSweep() {
-	s.runShareMembershipSweep()
-	for {
-		wait := time.Until(nextShareMembershipSweepAt(time.Now()))
-		if wait < time.Second {
-			wait = time.Second
-		}
-		timer := time.NewTimer(wait)
-		<-timer.C
-		s.runShareMembershipSweep()
 	}
 }
 
@@ -100,7 +73,6 @@ func (s *Server) rejectPendingSharesOnStartup() {
 	for i := range rows {
 		s.notifyShareReviewRejected(&rows[i], shareRejectReasonStartupPending)
 	}
-	s.kickPlazaListCache()
 }
 
 func shareReviewImageURLs(row *store.NoteShareRow) []string {
@@ -180,7 +152,7 @@ func (s *Server) markShareReviewRejected(row *store.NoteShareRow, reason string)
 		return
 	}
 	s.notifyShareReviewRejected(row, reason)
-	s.kickPlazaListCache()
+	s.finishPlazaShareReview(row)
 }
 
 func (s *Server) processOneShareAIReview() {
@@ -227,7 +199,7 @@ func (s *Server) processOneShareAIReview() {
 	if !verdict.Pass {
 		s.notifyShareReviewRejected(row, reason)
 	}
-	s.kickPlazaListCache()
+	s.finishPlazaShareReview(row)
 }
 
 // KickShareWorkersOnce 创建分享后立即尝试审核。

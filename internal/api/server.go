@@ -42,6 +42,8 @@ type Server struct {
 	plazaListJSON    []byte
 	plazaListReady   bool
 	plazaListRebuild sync.Mutex
+	// plazaAwaitReview 记录主动分享后仍待审核的 share id；审核结束后才刷新广场快照。
+	plazaAwaitReview sync.Map
 }
 
 func NewServer(cfg *config.Config, st *store.Store) (*Server, error) {

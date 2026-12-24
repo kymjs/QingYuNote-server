@@ -100,7 +100,6 @@ func (s *Server) plazaDetailPayload(row *store.NoteShareRow, uid int64, reposted
 }
 
 const plazaListExcerptRunes = 240
-const plazaListCacheTick = 8 * time.Second
 
 func clipPlazaExcerpt(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -118,19 +117,28 @@ func (s *Server) startPlazaListCache() {
 		return
 	}
 	go s.refreshPlazaListCache()
-	go s.loopPlazaListCache()
 }
 
-func (s *Server) loopPlazaListCache() {
-	t := time.NewTicker(plazaListCacheTick)
-	defer t.Stop()
-	for range t.C {
-		s.refreshPlazaListCache()
+// onNewPlazaShare 有人主动分享时校验一轮会员，并在分享已可上架时刷新广场快照。
+func (s *Server) onNewPlazaShare(row *store.NoteShareRow) {
+	if s == nil {
+		return
 	}
+	s.runShareMembershipSweep()
+	if row != nil && row.Status == store.NoteShareStatusPending {
+		return
+	}
+	s.refreshPlazaListCache()
 }
 
-func (s *Server) kickPlazaListCache() {
-	go s.refreshPlazaListCache()
+func (s *Server) finishPlazaShareReview(row *store.NoteShareRow) {
+	if s == nil || row == nil {
+		return
+	}
+	if _, ok := s.plazaAwaitReview.LoadAndDelete(row.ID); !ok {
+		return
+	}
+	s.refreshPlazaListCache()
 }
 
 func (s *Server) refreshPlazaListCache() {
@@ -340,6 +348,5 @@ func (s *Server) handleUnpublishShare(w http.ResponseWriter, r *http.Request, ui
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
-	s.kickPlazaListCache()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

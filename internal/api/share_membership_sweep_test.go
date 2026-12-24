@@ -1,22 +1,15 @@
 package api
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
-func TestNextShareMembershipSweepAt(t *testing.T) {
-	loc := shareSweepLocation()
-	now := time.Date(2026, 12, 22, 22, 58, 0, 0, loc)
-	next := nextShareMembershipSweepAt(now)
-	want := time.Date(2026, 12, 23, 0, 5, 0, 0, loc)
-	if !next.Equal(want) {
-		t.Fatalf("next=%s want=%s", next, want)
+func TestPlazaListRefreshOnlyAfterAwaitedReview(t *testing.T) {
+	s := &Server{}
+	s.plazaAwaitReview.Store(int64(7), struct{}{})
+	if _, ok := s.plazaAwaitReview.Load(int64(7)); !ok {
+		t.Fatal("new share should wait for review before plaza refresh")
 	}
-	afterTodaySweep := time.Date(2026, 12, 23, 0, 6, 0, 0, loc)
-	next = nextShareMembershipSweepAt(afterTodaySweep)
-	want = time.Date(2026, 12, 24, 0, 5, 0, 0, loc)
-	if !next.Equal(want) {
-		t.Fatalf("after today's sweep next=%s want=%s", next, want)
+	s.finishPlazaShareReview(nil)
+	if _, ok := s.plazaAwaitReview.Load(int64(7)); !ok {
+		t.Fatal("nil row must not drop await marker")
 	}
 }
