@@ -31,7 +31,7 @@ func sniffAudio(b []byte) (contentType string, ext string) {
 }
 
 func plazaShareVisible(row *store.NoteShareRow) bool {
-	return row != nil && row.Status == store.NoteShareStatusApproved && row.PlazaRankedAt.Valid
+	return row != nil && row.ReviewPassed() && row.PlazaRankedAt.Valid
 }
 
 func plazaListItem(row store.NoteShareRow) map[string]any {
@@ -308,6 +308,7 @@ func (s *Server) handleGetMyShare(w http.ResponseWriter, r *http.Request, uid in
 	writeJSON(w, http.StatusOK, map[string]any{
 		"note_id":      row.NoteID,
 		"status":       row.Status,
+		"ai_pass":      row.ReviewPassed(),
 		"ai_reason":    row.AIReason,
 		"share_url":    s.sharePageURL(uid, noteID),
 		"allow_repost": row.AllowRepost,

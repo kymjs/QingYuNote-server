@@ -58,16 +58,16 @@ func (s *Server) handleAdminListShares(w http.ResponseWriter, r *http.Request) {
 		aiStatus := "pending"
 		if row.Status == store.NoteShareStatusTakenDown {
 			aiStatus = "taken_down"
+		} else if row.ReviewPassed() {
+			aiStatus = "approved"
+		} else if row.Status == store.NoteShareStatusReused || row.Status == store.NoteShareStatusRejected {
+			aiStatus = "rejected"
 		} else if row.AIPass.Valid {
 			if row.AIPass.Bool {
 				aiStatus = "approved"
 			} else {
 				aiStatus = "rejected"
 			}
-		} else if row.Status == store.NoteShareStatusRejected {
-			aiStatus = "rejected"
-		} else if row.Status == store.NoteShareStatusApproved {
-			aiStatus = "approved"
 		}
 		assets, _ := row.Assets()
 		out = append(out, map[string]any{

@@ -18,6 +18,11 @@ const (
 	NoteShareStatusApproved  = "approved"
 	NoteShareStatusRejected  = "rejected"
 	NoteShareStatusTakenDown = "taken_down"
+	// NoteShareStatusReused 表示正文变动不超过阈值，跳过 MiniMax，沿用上一轮审核结论。
+	NoteShareStatusReused = "reused"
+
+	// ShareReviewReuseMaxRunes 已审分享再次提交时，允许跳过复审的最大字符变动。
+	ShareReviewReuseMaxRunes = 10
 
 	NoteShareRenderQueued    = "queued"
 	NoteShareRenderRendering = "rendering"
@@ -105,6 +110,7 @@ type UpsertNoteShareInput struct {
 
 // UpsertNoteShare 覆盖同一 user_id+note_id；默认重置为 pending/queued，保留 view_count。
 // SyncUpdate 且审核指纹未变时，保留原 status / AI 结论，避免广场详情在复审窗口被当成下架。
+// 已审核且正文变动不超过 ShareReviewReuseMaxRunes、附件未变时，写入 reused 并沿用上一轮结论。
 func (s *Store) UpsertNoteShare(ctx context.Context, in UpsertNoteShareInput) (*NoteShareRow, error) {
 	noteID := strings.TrimSpace(in.NoteID)
 	if in.UserID <= 0 || noteID == "" {
@@ -134,28 +140,68 @@ func (s *Store) UpsertNoteShare(ctx context.Context, in UpsertNoteShareInput) (*
 	if payload == "" {
 		payload = "{}"
 	}
-	if in.SyncUpdate {
-		existing, gerr := s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
-		if gerr != nil && !errors.Is(gerr, ErrNoteShareNotFound) {
-			return nil, gerr
-		}
-		if existing != nil && existing.Status != NoteShareStatusTakenDown &&
-			shareReviewFingerprint(existing.Title, existing.ContentMD, existing.ContentText, existing.AssetsJSON, existing.NoteType, existing.PayloadJSON) ==
-				shareReviewFingerprint(title, in.ContentMD, in.ContentText, assets, noteType, payload) &&
-			(existing.Status == NoteShareStatusApproved || existing.Status == NoteShareStatusRejected) {
-			_, err := s.DB.ExecContext(ctx, `
+	existing, gerr := s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
+	if gerr != nil && !errors.Is(gerr, ErrNoteShareNotFound) {
+		return nil, gerr
+	}
+	if in.SyncUpdate && existing != nil && existing.Status != NoteShareStatusTakenDown &&
+		shareReviewFingerprint(existing.Title, existing.ContentMD, existing.ContentText, existing.AssetsJSON, existing.NoteType, existing.PayloadJSON) ==
+			shareReviewFingerprint(title, in.ContentMD, in.ContentText, assets, noteType, payload) &&
+		existing.PreviouslyReviewed() {
+		_, err := s.DB.ExecContext(ctx, `
 UPDATE note_shares
 SET title = ?, content_md = ?, content_text = ?, assets_json = ?,
     author_name = ?, author_avatar_url = ?, note_type = ?, payload_json = ?, updated_at = ?
 WHERE user_id = ? AND note_id = ?`,
+			title, in.ContentMD, in.ContentText, assets,
+			author, strings.TrimSpace(in.AuthorAvatarURL), noteType, payload, now,
+			in.UserID, noteID)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
+	}
+	if shareReviewCanReuse(existing, title, in.ContentMD, in.ContentText, assets, noteType) {
+		passInt := 0
+		if existing.ReviewPassed() {
+			passInt = 1
+		}
+		reviewedAt := existing.AIReviewedAt
+		if !reviewedAt.Valid {
+			reviewedAt = sql.NullTime{Time: now, Valid: true}
+		}
+		if in.UpdateRank {
+			_, err := s.DB.ExecContext(ctx, `
+UPDATE note_shares
+SET title = ?, content_md = ?, content_text = ?, assets_json = ?,
+    author_name = ?, author_avatar_url = ?, note_type = ?, payload_json = ?,
+    status = ?, ai_pass = ?, ai_reason = ?, ai_reviewed_at = ?,
+    shared_at = ?, plaza_ranked_at = ?, updated_at = ?
+WHERE user_id = ? AND note_id = ?`,
 				title, in.ContentMD, in.ContentText, assets,
-				author, strings.TrimSpace(in.AuthorAvatarURL), noteType, payload, now,
+				author, strings.TrimSpace(in.AuthorAvatarURL), noteType, payload,
+				NoteShareStatusReused, passInt, existing.AIReason, reviewedAt.Time,
+				now, now, now,
 				in.UserID, noteID)
 			if err != nil {
 				return nil, err
 			}
-			return s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
+		} else {
+			_, err := s.DB.ExecContext(ctx, `
+UPDATE note_shares
+SET title = ?, content_md = ?, content_text = ?, assets_json = ?,
+    author_name = ?, author_avatar_url = ?, note_type = ?, payload_json = ?,
+    status = ?, ai_pass = ?, ai_reason = ?, ai_reviewed_at = ?, updated_at = ?
+WHERE user_id = ? AND note_id = ?`,
+				title, in.ContentMD, in.ContentText, assets,
+				author, strings.TrimSpace(in.AuthorAvatarURL), noteType, payload,
+				NoteShareStatusReused, passInt, existing.AIReason, reviewedAt.Time, now,
+				in.UserID, noteID)
+			if err != nil {
+				return nil, err
+			}
 		}
+		return s.GetNoteShareByUserNote(ctx, in.UserID, noteID)
 	}
 	var plaza any
 	if in.UpdateRank {
@@ -238,6 +284,34 @@ func scanNoteShare(scanner interface {
 	}
 	r.AllowRepost = allow != 0
 	return &r, nil
+}
+
+// PreviouslyReviewed 表示该分享已经有过审核结论，可供小改动复用。
+func (r *NoteShareRow) PreviouslyReviewed() bool {
+	if r == nil {
+		return false
+	}
+	switch r.Status {
+	case NoteShareStatusApproved, NoteShareStatusRejected, NoteShareStatusReused:
+		return true
+	default:
+		return false
+	}
+}
+
+// ReviewPassed 对外可见：已通过，或复用且上一轮通过。
+func (r *NoteShareRow) ReviewPassed() bool {
+	if r == nil {
+		return false
+	}
+	if r.Status == NoteShareStatusApproved {
+		return true
+	}
+	return r.Status == NoteShareStatusReused && r.AIPass.Valid && r.AIPass.Bool
+}
+
+func noteSharePublicPassSQL() string {
+	return `(status = '` + NoteShareStatusApproved + `' OR (status = '` + NoteShareStatusReused + `' AND ai_pass = 1))`
 }
 
 func (s *Store) GetNoteShareByUserNote(ctx context.Context, userID int64, noteID string) (*NoteShareRow, error) {
@@ -715,8 +789,9 @@ func (s *Store) ListAdminNoteShares(ctx context.Context, p AdminNoteShareListPar
 	}
 	if st := strings.TrimSpace(p.Status); st != "" {
 		if st == "not_approved" {
-			where = append(where, "status <> ?")
-			args = append(args, NoteShareStatusApproved)
+			where = append(where, "NOT "+noteSharePublicPassSQL())
+		} else if st == NoteShareStatusApproved {
+			where = append(where, noteSharePublicPassSQL())
 		} else {
 			where = append(where, "status = ?")
 			args = append(args, st)
@@ -773,9 +848,9 @@ func (s *Store) ListPlazaShares(ctx context.Context, limit int) ([]NoteShareRow,
 		author_name, author_avatar_url, shared_at, plaza_ranked_at,
 		IFNULL(note_type, 1), IFNULL(view_count, 0)
 FROM note_shares
-WHERE status = ? AND plaza_ranked_at IS NOT NULL
+WHERE ` + noteSharePublicPassSQL() + ` AND plaza_ranked_at IS NOT NULL
 ORDER BY plaza_ranked_at DESC LIMIT ?`
-	rows, err := s.DB.QueryContext(ctx, q, PlazaShareListExcerptChars, NoteShareStatusApproved, limit)
+	rows, err := s.DB.QueryContext(ctx, q, PlazaShareListExcerptChars, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -870,9 +945,9 @@ func (s *Store) GetAdminShareStats(ctx context.Context) (AdminShareStats, error)
 	if err := s.DB.QueryRowContext(ctx, `
 SELECT COUNT(*) FROM (
   SELECT id FROM note_shares
-  WHERE status = ? AND plaza_ranked_at IS NOT NULL
+  WHERE `+noteSharePublicPassSQL()+` AND plaza_ranked_at IS NOT NULL
   ORDER BY plaza_ranked_at DESC LIMIT 100
-) t`, NoteShareStatusApproved).Scan(&st.PlazaListed); err != nil {
+) t`).Scan(&st.PlazaListed); err != nil {
 		return st, err
 	}
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM note_share_reposts`).Scan(&st.TotalReposts); err != nil {
@@ -932,4 +1007,116 @@ func shareReviewFingerprint(title, contentMD, contentText, assetsJSON string, no
 		normalizeShareReviewText(payloadJSON),
 	}, "\n")))
 	return hex.EncodeToString(sum[:])
+}
+
+func shareReviewCanReuse(existing *NoteShareRow, title, contentMD, contentText, assetsJSON string, noteType int) bool {
+	if existing == nil || !existing.PreviouslyReviewed() {
+		return false
+	}
+	if existing.NoteType != noteType {
+		return false
+	}
+	if normalizeShareReviewAssets(existing.AssetsJSON) != normalizeShareReviewAssets(assetsJSON) {
+		return false
+	}
+	return shareReviewContentDelta(existing.Title, existing.ContentMD, existing.ContentText, title, contentMD, contentText) <= ShareReviewReuseMaxRunes
+}
+
+func shareReviewContentDelta(oldTitle, oldMD, oldText, newTitle, newMD, newText string) int {
+	oldBody := strings.TrimSpace(oldTitle) + "\n" + normalizeShareReviewText(oldMD)
+	newBody := strings.TrimSpace(newTitle) + "\n" + normalizeShareReviewText(newMD)
+	bodyDelta := runeEditDistance(oldBody, newBody)
+	textDelta := runeEditDistance(strings.TrimSpace(oldText), strings.TrimSpace(newText))
+	if textDelta > bodyDelta {
+		return textDelta
+	}
+	return bodyDelta
+}
+
+func runeEditDistance(a, b string) int {
+	ar := []rune(a)
+	br := []rune(b)
+	n, m := len(ar), len(br)
+	if n == 0 {
+		return m
+	}
+	if m == 0 {
+		return n
+	}
+	if absInt(n-m) > ShareReviewReuseMaxRunes && (n > ShareReviewReuseMaxRunes || m > ShareReviewReuseMaxRunes) {
+		// 长度差已经超过阈值时，编辑距离至少是长度差；长文本直接返回超限值即可。
+		if d := absInt(n - m); d > ShareReviewReuseMaxRunes {
+			return d
+		}
+	}
+	maxBand := ShareReviewReuseMaxRunes
+	inf := maxBand + 1
+	prev := make([]int, m+1)
+	cur := make([]int, m+1)
+	for j := 0; j <= m; j++ {
+		if j <= maxBand {
+			prev[j] = j
+		} else {
+			prev[j] = inf
+		}
+	}
+	for i := 1; i <= n; i++ {
+		cur[0] = i
+		if i > maxBand {
+			cur[0] = inf
+		}
+		rowMin := cur[0]
+		jStart := i - maxBand
+		if jStart < 1 {
+			jStart = 1
+		}
+		jEnd := i + maxBand
+		if jEnd > m {
+			jEnd = m
+		}
+		for j := 1; j < jStart; j++ {
+			cur[j] = inf
+		}
+		for j := jStart; j <= jEnd; j++ {
+			cost := 1
+			if ar[i-1] == br[j-1] {
+				cost = 0
+			}
+			del := prev[j] + 1
+			ins := cur[j-1] + 1
+			sub := prev[j-1] + cost
+			best := del
+			if ins < best {
+				best = ins
+			}
+			if sub < best {
+				best = sub
+			}
+			if best > inf {
+				best = inf
+			}
+			cur[j] = best
+			if best < rowMin {
+				rowMin = best
+			}
+		}
+		for j := jEnd + 1; j <= m; j++ {
+			cur[j] = inf
+		}
+		if rowMin > maxBand {
+			return inf
+		}
+		prev, cur = cur, prev
+	}
+	if prev[m] > maxBand {
+		return inf
+	}
+	return prev[m]
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

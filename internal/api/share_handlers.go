@@ -296,8 +296,8 @@ func (s *Server) handlePublicShareCardImage(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db_failed"})
 		return
 	}
-	switch row.Status {
-	case store.NoteShareStatusApproved, store.NoteShareStatusPending:
+	switch {
+	case row.ReviewPassed(), row.Status == store.NoteShareStatusPending:
 		s.writeShareCardImage(w, r, row)
 	default:
 		http.NotFound(w, r)
@@ -327,8 +327,8 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 
 	wantJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || r.URL.Query().Get("format") == "json"
 	wantCard := r.URL.Query().Get("card") == "image"
-	switch row.Status {
-	case store.NoteShareStatusApproved:
+	switch {
+	case row.ReviewPassed():
 		if wantCard {
 			s.writeShareCardImage(w, r, row)
 			return
@@ -359,7 +359,7 @@ func (s *Server) handlePublicShare(w http.ResponseWriter, r *http.Request) {
 		}
 		s.writeShareApprovedHTML(w, row, vc, false)
 		return
-	case store.NoteShareStatusPending:
+	case row.Status == store.NoteShareStatusPending:
 		if wantCard {
 			s.writeShareCardImage(w, r, row)
 			return

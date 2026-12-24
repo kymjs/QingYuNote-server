@@ -57,6 +57,7 @@
    - `migrations/017_feedback_replies.sql`（官方反馈回复表 `feedback_replies`；`CREATE TABLE IF NOT EXISTS`，可重复执行）
    - `migrations/018_feedback_replies_feedback_at.sql`（`feedback_replies.feedback_at` 用户反馈时间；按列检测可重复执行）
    - `migrations/019_note_shares.sql`（网页分享快照 / 额度 / 阅读去重；`users.share_daily_limit`；可重复执行）
+   - `migrations/021_note_share_reused_status.sql`（`note_shares.status` 注释补充 `reused`；可重复执行）
 4. **配置环境变量**：复制 `server/.env.example` 为机器上的机密文件（例如 `/etc/noteapi.env`），填写 `MYSQL_DSN`、`JWT_SECRET`、各业务变量。
 5. **编译**：在 `server` 目录执行 `go build -o /usr/local/bin/noteapi ./cmd/noteapi`（路径可自定）。
 6. **systemd**：使用 `scripts/noteapi.service` 模板，把 `EnvironmentFile` 指向上面的 env 文件，`ExecStart` 指向二进制与监听地址。
